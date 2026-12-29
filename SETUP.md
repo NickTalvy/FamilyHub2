@@ -317,6 +317,19 @@ Do this on a computer.
 
 If a save says **not synced**, use **Retry unsynced** in Settings.
 
+### G6. Live hub-event fixes
+
+After the hub-event refresh fix is merged:
+
+1. Open **SQL Editor** and run `supabase/migrations/008_realtime_hub_events.sql`.
+2. Open **Edge Functions → family-events-sync**.
+3. Replace the code with the latest `supabase/functions/family-events-sync/index.ts`.
+4. Leave **Verify JWT** on.
+5. Deploy.
+6. Refresh Family Hub on the iPad and phones.
+
+If a leftover duplicate is still on the calendar, a parent can open **Calendar**, tap the Google copy, and choose **Delete from Google**. Hub events are also listed under the calendar so a duplicate hub event can be opened and deleted.
+
 ---
 
 ## If something looks wrong
@@ -331,6 +344,7 @@ If a save says **not synced**, use **Retry unsynced** in Settings.
 | Calendar is empty after Phase 2 | Run `005_calendar_feeds.sql`, deploy `family-calendar`, then paste the secret iCal addresses in Settings. |
 | Calendar says it could not refresh | Redeploy the latest `family-calendar` code, run `006_calendar_cache.sql`, and check the pasted link is the secret iCal address. |
 | Phone change does not appear on the iPad | Confirm both devices are signed in, and that `002_rls.sql` ran (that turns on live updates). |
+| A new hub event does not appear until refresh | Run `008_realtime_hub_events.sql` and redeploy `family-events-sync`. |
 
 ---
 

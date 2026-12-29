@@ -71,6 +71,12 @@
     return rows;
   }
 
+  function eventAttr(e, canEdit) {
+    if (e.hub_id) return ' data-hubevent="' + String(e.hub_id).replace(/"/g, "") + '"';
+    if (canEdit && e.id) return ' data-feedevent="' + String(e.id).replace(/"/g, "") + '"';
+    return "";
+  }
+
   function render(opts) {
     var state = opts.state;
     var events = (opts.events || []).filter(function (e) {
@@ -108,7 +114,7 @@
       wk += '<div class="allday' + (iso === today ? " today" : "") + '">';
       events.filter(function (e) { return e.all_day && e.date === iso; }).forEach(function (e) {
         var p = opts.personByKey(e.person_key);
-        wk += '<div class="adchip ' + p.cls + '"' + (e.hub_id ? ' data-hubevent="' + e.hub_id + '"' : "") + ">" + opts.esc(e.title) + (e.sync_status === "error" ? " · not synced" : "") + "</div>";
+        wk += '<div class="adchip ' + p.cls + '"' + eventAttr(e, opts.canEdit) + ">" + opts.esc(e.title) + (e.sync_status === "error" ? " · not synced" : "") + "</div>";
       });
       wk += "</div>";
     });
@@ -119,13 +125,13 @@
       wk += '<div class="col' + (iso === today ? " today" : "") + '">';
       for (var hh = H0 + 1; hh < H1; hh++) wk += '<div class="hl" style="top:' + ((hh - H0) / (H1 - H0) * 100) + '%"></div>';
       var timed = events.filter(function (e) { return !e.all_day && e.date === iso; }).map(function (e) {
-        return { title: e.title, person_key: e.person_key, hub_id: e.hub_id, sync_status: e.sync_status, s: hoursOf(e.start, opts.tz), e: hoursOf(e.end, opts.tz) };
+        return { id: e.id, title: e.title, person_key: e.person_key, hub_id: e.hub_id, sync_status: e.sync_status, s: hoursOf(e.start, opts.tz), e: hoursOf(e.end, opts.tz) };
       }).sort(function (a, b) { return a.s - b.s; });
       timed.forEach(function (e) {
         var top = (Math.max(e.s, H0) - H0) / (H1 - H0) * 100;
         var ht = (Math.min(e.e, H1) - Math.max(e.s, H0)) / (H1 - H0) * 100;
         var p = opts.personByKey(e.person_key);
-        wk += '<div class="ev ' + p.cls + (e.e - e.s < 0.8 ? " xs" : "") + '"' + (e.hub_id ? ' data-hubevent="' + e.hub_id + '"' : "") + ' style="top:calc(' + top + '% + 2px);height:calc(' + Math.max(ht, 4) + '% - 4px);left:4px;right:4px;"><b>' + opts.esc(e.title) + (e.sync_status === "error" ? " · not synced" : "") + "</b>" + (e.e - e.s < 0.8 ? "" : "<span>" + fmtT(e.s) + " – " + fmtT(e.e) + "</span>") + "</div>";
+        wk += '<div class="ev ' + p.cls + (e.e - e.s < 0.8 ? " xs" : "") + '"' + eventAttr(e, opts.canEdit) + ' style="top:calc(' + top + '% + 2px);height:calc(' + Math.max(ht, 4) + '% - 4px);left:4px;right:4px;"><b>' + opts.esc(e.title) + (e.sync_status === "error" ? " · not synced" : "") + "</b>" + (e.e - e.s < 0.8 ? "" : "<span>" + fmtT(e.s) + " – " + fmtT(e.e) + "</span>") + "</div>";
       });
       if (iso === today) {
         var nowH = hoursOf(new Date().toISOString(), opts.tz);
@@ -144,7 +150,7 @@
       var out = iso.slice(0, 7) !== state.calMonth;
       mo += '<div class="mc' + (out ? " out" : "") + (iso === today ? " today" : "") + '"><div class="n">' + Number(iso.slice(8)) + "</div>";
       events.filter(function (e) { return e.date === iso; }).slice(0, 3).forEach(function (e) {
-        mo += '<div class="mev ' + opts.personByKey(e.person_key).cls + '"' + (e.hub_id ? ' data-hubevent="' + e.hub_id + '"' : "") + ">" + opts.esc(e.title) + "</div>";
+        mo += '<div class="mev ' + opts.personByKey(e.person_key).cls + '"' + eventAttr(e, opts.canEdit) + ">" + opts.esc(e.title) + "</div>";
       });
       mo += "</div>";
     }
