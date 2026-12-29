@@ -385,6 +385,7 @@
     hiddenGoogleIds: {},
     calendarFeedsStatus: [],
     calendarError: null,
+    hubEventsError: null,
     calendarLoadedAt: 0,
     editingHubId: ""
   };
@@ -742,13 +743,23 @@
             googleStatus: { connected: false }
           };
           var afterFeeds = sb.from("hub_events").select("*").eq("household_id", hid).then(function (hubRes) {
-            if (!hubRes.error) store.hubEvents = hubRes.data || [];
+            if (hubRes.error) {
+              state.hubEventsError = "Could not load hub events. " + (hubRes.error.message || "Refresh and try again.");
+              store.hubEvents = store.hubEvents || [];
+              return;
+            }
+            state.hubEventsError = null;
+            store.hubEvents = hubRes.data || [];
           }).then(function () {
             var pendingDelete = (store.hubEvents || []).some(function (e) { return e.sync_status === "pending_delete"; });
             if (!pendingDelete || meRes.data.role !== "parent") return;
             return sb.functions.invoke("family-events-sync", { body: { action: "sync" } }).then(function () {
               return sb.from("hub_events").select("*").eq("household_id", hid).then(function (hubRes) {
-                if (!hubRes.error) store.hubEvents = hubRes.data || [];
+                if (hubRes.error) {
+                  state.hubEventsError = "Could not reload hub events after a delete retry.";
+                  return;
+                }
+                store.hubEvents = hubRes.data || [];
               });
             }).catch(function () {});
           }).then(function () {
@@ -1336,6 +1347,7 @@
       '<div class="card agenda"><div class="chead"><h2>Today’s agenda</h2><span class="sub">' +
       agenda.length +
       ' items</span></div><div class="alist">' +
+      (state.hubEventsError ? '<div class="calert">' + esc(state.hubEventsError) + "</div>" : "") +
       (state.calendarError ? '<div class="calert">' + esc(state.calendarError) + "</div>" : "") +
       agendaHtml +
       '</div><div class="tmrw"><div class="th"><b>Tomorrow</b><span>' +
@@ -1482,18 +1494,27 @@
 
   function hubManageHtml() {
     if (!(demo || isParent())) return "";
-    var rows = (store.hubEvents || []).filter(function (e) { return e.sync_status !== "pending_delete"; }).slice().sort(function (a, b) {
+    var rows = (store.hubEvents || []).slice().sort(function (a, b) {
       return String(a.starts_at || a.start_date || "").localeCompare(String(b.starts_at || b.start_date || ""));
     });
+    if (state.hubEventsError) {
+      return '<div class="card hublst"><div class="calert">' + esc(state.hubEventsError) + "</div></div>";
+    }
     if (!rows.length) return "";
     return (
       '<div class="card hublst"><div class="chead"><h2>Hub events</h2><span class="sub">Tap to edit or delete a duplicate</span></div>' +
       rows.map(function (ev) {
-        var when = ev.all_day ? longDate(ev.start_date) : longDate(ymd(new Date(ev.starts_at)));
+        var when = "";
+        try {
+          when = ev.all_day ? longDate(ev.start_date) : longDate(ymd(new Date(ev.starts_at)));
+        } catch (e) {
+          when = "Date unavailable";
+        }
+        var note = ev.sync_status === "pending_delete" ? " · deleting" : (ev.sync_status === "error" || ev.sync_status === "pending" ? " · not synced" : "");
         return (
           '<button class="hubrow ' + personByKey(ev.assignee).cls + '" data-hubevent="' + ev.id + '">' +
           "<b>" + esc(ev.title) + "</b><span>" + esc(personByKey(ev.assignee).name) + " · " + esc(when) +
-          (ev.sync_status === "error" ? " · not synced" : "") + "</span></button>"
+          note + "</span></button>"
         );
       }).join("") +
       "</div>"
@@ -1506,6 +1527,7 @@
       events: state.calendarEvents,
       feedStatus: state.calendarFeedsStatus,
       error: state.calendarError,
+      hubError: state.hubEventsError,
       demo: demo,
       tz: TZ,
       ymd: ymd,
@@ -1611,11 +1633,16 @@
       ? { action: "delete", event_id: id, delete_id: id, google_event_id: googleEventId || null, google_calendar_id: googleCalendarId || null }
       : { action: "sync", event_id: id, update: !!updating };
     return sb.functions.invoke("family-events-sync", { body: body }).then(function (res) {
-      if (res.error) throw res.error;
-      if (res.data && res.data.error) throw new Error(res.data.error);
-      var failed = ((res.data && res.data.results) || []).filter(function (r) { return r && r.ok === false; })[0];
+      var data = res.data;
+      if (typeof data === "string") {
+        try { data = JSON.parse(data); } catch (e) { data = null; }
+      }
+      if (res.error) throw new Error((data && data.error) || res.error.message || "Google sync failed");
+      if (data && data.error) throw new Error(data.error);
+      var failed = ((data && data.results) || []).filter(function (r) { return r && r.ok === false; })[0];
       if (failed) throw new Error(failed.error || "Google sync failed");
-      if (deleting && !(res.data && res.data.deleted)) throw new Error("Google delete did not finish");
+      if (!deleting && id && !(data && data.results && data.results.length)) throw new Error("Google sync did not find the hub event");
+      if (deleting && !(data && data.deleted)) throw new Error("Google delete did not finish");
     });
   }
 
@@ -2965,7 +2992,7 @@
         ).then(function (saved) {
           if (saved.error) throw saved.error;
           if (saved.data.id !== payload.id) throw new Error("Save did not keep the same event");
-          return syncHubEvent(saved.data.id, false, editing).catch(function () {});
+          return syncHubEvent(saved.data.id, false, editing);
         });
       }
       saveJob.then(function () {
@@ -2975,7 +3002,10 @@
         }).then(function () {
           paintCalendarScreens();
         });
-      }).catch(function (e) { toast(e.message || "Could not save event"); });
+      }).catch(function (e) {
+        toast(e.message || "Could not save event");
+        return refresh();
+      });
       return;
     }
     if (t.dataset.delevent) {

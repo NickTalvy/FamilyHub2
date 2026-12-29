@@ -363,6 +363,27 @@ If Google is briefly unavailable, the hub keeps the event marked for deletion an
 
 ---
 
+## Hub events missing after the delete update
+
+There is no new table change for this fix. `pending_delete` is a `sync_status` value, not a separate column.
+
+1. Optional check, in **SQL Editor**:
+
+```sql
+select id, title, assignee, google_event_id, google_calendar_id, sync_status, sync_error, starts_at, start_date, created_at
+from public.hub_events
+order by created_at desc
+limit 20;
+```
+
+2. Open **Edge Functions → family-events-sync**.
+3. Paste `supabase/functions/family-events-sync/index.ts` from this pull request.
+4. Leave **Verify JWT** on and deploy.
+5. Merge this pull request so GitHub Pages serves the updated hub.
+6. Hard-refresh Family Hub. A hub event should show on Calendar and Today. If Google sync fails, the event stays on the hub with **not synced**.
+
+---
+
 ## If something looks wrong
 
 | What you see | What to try |
@@ -378,6 +399,7 @@ If Google is briefly unavailable, the hub keeps the event marked for deletion an
 | A new hub event does not appear until refresh | Run `008_realtime_hub_events.sql` and redeploy `family-events-sync`. |
 | Today still shows only one countdown | Run `009_countdowns.sql`, then refresh. |
 | Hub delete leaves the event on Google Calendar | Run `010_pending_delete.sql` and redeploy `family-events-sync`. |
+| Calendar shows Google events but no hub events | Hard-refresh. If a red message says hub events could not load, check the SQL above. Redeploy `family-events-sync` and merge the hub-events display fix. |
 
 ---
 

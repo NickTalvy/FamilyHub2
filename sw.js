@@ -1,5 +1,5 @@
 /* Family Hub v2 · app shell cache for iPadOS Safari and Android Chrome */
-var CACHE = "familyhub-v2-google-delete";
+var CACHE = "familyhub-v2-hub-events-visible";
 var SHELL = [
   "./",
   "./index.html",

@@ -47,6 +47,7 @@ async function deleteGoogleEvent(token: string, calendarId: string, googleEventI
     { method: "DELETE", headers: { Authorization: "Bearer " + token } },
   );
   // 204 is success. 404/410 means this calendar has no such event.
+  console.log("google delete", del.status, googleEventId ? "event" : "missing-id");
   if (del.ok || del.status === 204 || googleGone(del.status)) return del.status;
   let detail = "";
   try {
@@ -55,6 +56,7 @@ async function deleteGoogleEvent(token: string, calendarId: string, googleEventI
   } catch {
     detail = "";
   }
+  console.error("google delete failed", del.status, detail || "Google could not delete the event");
   throw new Error(detail || "Google could not delete the event");
 }
 
@@ -256,7 +258,15 @@ Deno.serve(async (req) => {
     let query = admin.from("hub_events").select("*").eq("household_id", member.household_id);
     if (body.event_id) query = query.eq("id", body.event_id);
     else query = query.in("sync_status", ["pending", "error", "pending_delete"]);
-    const { data: events } = await query;
+    const { data: events, error: eventsError } = await query;
+    if (eventsError) {
+      console.error("hub event lookup failed", eventsError.message);
+      return json({ error: "Could not read hub events" }, 500);
+    }
+    if (body.event_id && !(events || []).length && !body.delete_id) {
+      console.error("hub event missing for sync", body.event_id);
+      return json({ error: "Hub event was not found for Google sync" }, 404);
+    }
     const results = [];
     let wroteGoogle = false;
 
@@ -280,7 +290,11 @@ Deno.serve(async (req) => {
           body: JSON.stringify(googleBody),
         });
         const saved = await res.json();
-        if (!res.ok) throw new Error(saved.error?.message || "Google write failed");
+        console.log("google write", googleId ? "PATCH" : "POST", res.status, ev.id);
+        if (!res.ok) {
+          console.error("google write failed", res.status, saved.error?.message || "Google write failed");
+          throw new Error(saved.error?.message || "Google write failed");
+        }
         if (googleId && saved.id && saved.id !== googleId) {
           throw new Error("Google returned a different event id. The original event was left unchanged.");
         }
@@ -326,6 +340,11 @@ Deno.serve(async (req) => {
 
     if (wroteGoogle) await invalidateFeedCache(admin, member.household_id);
 
+    const failed = results.filter((row) => row && row.ok === false);
+    if (failed.length) {
+      console.error("hub event sync failed", failed.map((row) => row.error).join("; "));
+      return json({ error: failed[0].error || "Google sync failed", results }, 502);
+    }
     return json({ results });
   } catch (err) {
     return json({ error: err instanceof Error ? err.message : "Sync failed" }, 500);

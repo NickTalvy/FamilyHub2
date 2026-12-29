@@ -50,6 +50,9 @@
 
   function expandHubEvent(ev, windowStart, windowEnd) {
     var out = [];
+    if (!ev) return out;
+    if (ev.all_day && !ev.start_date) return out;
+    if (!ev.all_day && (!ev.starts_at || isNaN(new Date(ev.starts_at).getTime()))) return out;
     var startDate = ev.all_day ? ev.start_date : ymdInNy(ev.starts_at);
     var durationMs = ev.all_day
       ? 86400000
