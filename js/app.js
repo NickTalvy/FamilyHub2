@@ -1634,7 +1634,8 @@
           return (
             '<div class="dayrow ' + p.cls + '"><span class="dot"></span><button class="tx"' + attr + ">" +
             "<b>" + esc(e.title) + "</b><span>" + esc(when) + " · " + esc(p.name) + "</span>" +
-            (e.notes ? "<span>" + esc(e.notes) + "</span>" : "") +
+            (e.location ? "<span>" + esc(e.location) + "</span>" : "") +
+            (e.notes || e.description ? "<span>" + esc(e.notes || e.description) + "</span>" : "") +
             (hub ? "" : "<span>From Google</span>") +
             "</button>" +
             (hub && canEdit
@@ -3100,37 +3101,16 @@
     if (t.dataset.feedevent) {
       var feedEv = (state.calendarEvents || []).filter(function (e) { return e.id === t.dataset.feedevent; })[0];
       if (!feedEv) return;
-      var googleId = window.FamilyHubEvents.googleIdFromFeedEvent(feedEv);
-      var canRemove = demo || isParent();
       openModal(
         "<h3>" + esc(feedEv.title) + "</h3>" +
           '<p class="muted">' + esc(personByKey(feedEv.person_key).name) + " · " +
           (feedEv.all_day ? "All day" : esc(fmtTime(new Date(feedEv.start)) + " – " + fmtTime(new Date(feedEv.end)))) +
           "</p>" +
+          (feedEv.location ? '<p class="muted">' + esc(feedEv.location) + "</p>" : "") +
+          (feedEv.description ? '<p class="muted">' + esc(feedEv.description) + "</p>" : "") +
           '<p class="muted">This event came from Google Calendar.</p>' +
-          '<div class="mbtns"><button data-close="1">Close</button>' +
-          (canRemove ? '<button class="go" data-delfeedevent="' + esc(googleId) + '">Delete from Google</button>' : "") +
-          "</div>"
+          '<div class="mbtns"><button data-close="1">Close</button></div>'
       );
-      return;
-    }
-    if (t.dataset.delfeedevent) {
-      var dropId = t.dataset.delfeedevent;
-      rememberHiddenGoogleId(dropId);
-      rebuildCalendar();
-      var dropJob = demo
-        ? Promise.resolve()
-        : sb.functions.invoke("family-events-sync", { body: { action: "delete-google", google_event_id: dropId, google_calendar_id: (store.googleStatus && store.googleStatus.calendar_id) || null } }).then(function (res) {
-            if (res.error) throw res.error;
-            if (res.data && res.data.error) throw new Error(res.data.error);
-          });
-      dropJob.then(function () {
-        closeModal();
-        toast("Removed from Google");
-        return loadCalendar(true).then(function () { paintCalendarScreens(); });
-      }).catch(function (e) {
-        toast(e.message || "Could not delete the Google event");
-      });
       return;
     }
     if (t.dataset.saveevent !== undefined) {

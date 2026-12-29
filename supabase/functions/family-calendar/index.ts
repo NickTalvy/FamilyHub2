@@ -165,7 +165,18 @@ type OutEvent = {
   start: string;
   end: string;
   date: string;
+  location?: string;
+  description?: string;
 };
+
+function icsText(value: string) {
+  return value
+    .replace(/\\n/gi, "\n")
+    .replace(/\\,/g, ",")
+    .replace(/\\;/g, ";")
+    .replace(/\\\\/g, "\\")
+    .trim();
+}
 
 function pushOcc(
   out: OutEvent[],
@@ -178,10 +189,12 @@ function pushOcc(
   date: string,
   windowStart: number,
   windowEnd: number,
+  location: string,
+  description: string,
 ) {
   if (endMs < windowStart || startMs > windowEnd) return;
   if (out.length >= MAX_EVENTS_PER_FEED) return;
-  out.push({
+  const row: OutEvent = {
     id: feed.id + ":" + uid + ":" + startMs,
     feed_id: feed.id,
     title,
@@ -190,7 +203,10 @@ function pushOcc(
     start: new Date(startMs).toISOString(),
     end: new Date(endMs).toISOString(),
     date,
-  });
+  };
+  if (location) row.location = location;
+  if (description) row.description = description;
+  out.push(row);
 }
 
 function expandBlock(
@@ -211,7 +227,9 @@ function expandBlock(
   const duration = end ? Math.max(0, end.utcMs - start.utcMs) : start.allDay ? 86400000 : 3600000;
   const rruleLine = lineValue(block, "RRULE");
   const uid = lineValue(block, "UID")?.value || "event";
-  const title = (lineValue(block, "SUMMARY")?.value || "Event").replace(/\\,/g, ",").replace(/\\n/g, " ");
+  const title = icsText(lineValue(block, "SUMMARY")?.value || "Event").replace(/\n/g, " ");
+  const location = icsText(lineValue(block, "LOCATION")?.value || "");
+  const description = icsText(lineValue(block, "DESCRIPTION")?.value || "");
   const recLine = lineValue(block, "RECURRENCE-ID");
   const recurrenceId = recLine ? parseStamp(recLine.value, recLine.params).utcMs : null;
 
@@ -227,7 +245,7 @@ function expandBlock(
     const startMs = start.allDay ? nyWallToUtcMs(date, 0, 0) : nyWallToUtcMs(date, hour, minute);
     if (ex.has(date) || ex.has(String(startMs))) return;
     if (!recurrenceId && overrides.has(uid + "|" + startMs)) return;
-    pushOcc(out, feed, uid, title, startMs, startMs + duration, start.allDay, date, windowStart, windowEnd);
+    pushOcc(out, feed, uid, title, startMs, startMs + duration, start.allDay, date, windowStart, windowEnd, location, description);
   };
 
   if (!rruleLine) {
