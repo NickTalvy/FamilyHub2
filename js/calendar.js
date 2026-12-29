@@ -94,7 +94,7 @@
       clusterEnd = Math.max(clusterEnd, ev.e);
     });
     if (current.length) clusters.push(current);
-    clusters.forEach(function (cluster) {
+    clusters.forEach(function (cluster, clusterIndex) {
       var columns = [];
       cluster.forEach(function (ev) {
         var placed = false;
@@ -112,9 +112,73 @@
           columns.push([ev]);
         }
       });
-      cluster.forEach(function (ev) { ev.cols = columns.length; });
+      cluster.forEach(function (ev) {
+        ev.cols = columns.length;
+        ev.cluster = clusterIndex;
+        ev.clusterStart = Math.min.apply(null, cluster.map(function (item) { return item.s; }));
+        ev.clusterEnd = Math.max.apply(null, cluster.map(function (item) { return item.e; }));
+      });
     });
     return items;
+  }
+
+  function fitOverlapColumns(root) {
+    (root || document).querySelectorAll(".week .col").forEach(function (col) {
+      var width = col.clientWidth || 0;
+      var split = col.getAttribute("data-split") === "1";
+      var usable = split ? Math.max(44, width - 60) : width;
+      var maxCols = Math.max(1, Math.floor((usable - 6) / 44));
+      var groups = {};
+      col.querySelectorAll(".ev[data-cluster]:not([data-long])").forEach(function (el) {
+        var key = el.getAttribute("data-cluster");
+        groups[key] = groups[key] || [];
+        groups[key].push(el);
+      });
+      col.querySelectorAll(".morechip, .slotdots").forEach(function (chip) { chip.remove(); });
+      col.querySelectorAll(".ev[data-long]").forEach(function (el) {
+        el.classList.remove("overflow");
+        if (split) {
+          el.style.left = "3px";
+          el.style.width = "52px";
+          el.style.right = "auto";
+        }
+      });
+      Object.keys(groups).forEach(function (key) {
+        var nodes = groups[key];
+        var cols = parseInt(nodes[0].getAttribute("data-cols"), 10) || 1;
+        nodes.forEach(function (el) { el.classList.remove("overflow"); });
+        if (cols <= maxCols) {
+          nodes.forEach(function (el) {
+            var column = parseInt(el.getAttribute("data-col"), 10) || 0;
+            var inset = split ? 60 : 3;
+            if (cols === 1 && !split) {
+              el.style.left = "4px";
+              el.style.right = "4px";
+              el.style.width = "auto";
+            } else {
+              el.style.left = "calc(" + inset + "px + " + column + " * ((100% - " + (inset + 3) + "px) / " + cols + "))";
+              el.style.width = "calc(((100% - " + (inset + 3) + "px) / " + cols + ") - 3px)";
+              el.style.right = "auto";
+            }
+          });
+          return;
+        }
+        nodes.forEach(function (el) { el.classList.add("overflow"); });
+        var dots = document.createElement("button");
+        dots.type = "button";
+        dots.className = "slotdots";
+        dots.setAttribute("data-daypanel", col.getAttribute("data-day") || "");
+        dots.setAttribute("data-hourpanel", nodes[0].getAttribute("data-hour") || "");
+        dots.innerHTML = "<b>+" + nodes.length + "</b>" + nodes.slice(0, 3).map(function (el) {
+          return '<i class="' + (el.className.match(/\b(nick|sarah|charlotte|collin|family)\b/) || ["family"])[0] + '"></i>';
+        }).join("");
+        var slotTop = Math.min.apply(null, nodes.map(function (el) { return parseFloat(el.getAttribute("data-top")) || 0; }));
+        dots.style.top = "calc(" + (isFinite(slotTop) ? slotTop : 0) + "% + 2px)";
+        dots.style.left = split ? "60px" : "4px";
+        dots.style.right = "4px";
+        col.appendChild(dots);
+      });
+    });
   }
 
   function render(opts) {
@@ -148,11 +212,11 @@
     var wk = '<div class="week' + (state.calView === "week" ? "" : " off") + '">';
     wk += "<div></div>";
     days.forEach(function (iso) {
-      wk += '<div class="dh' + (iso === today ? " today" : "") + '"><div class="dn">' + opts.weekdayShort(iso) + '</div><div class="dd">' + iso.slice(8) + "</div></div>";
+      wk += '<div class="dh' + (iso === today ? " today" : "") + '" data-daypanel="' + iso + '"><div class="dn">' + opts.weekdayShort(iso) + '</div><div class="dd">' + iso.slice(8) + "</div></div>";
     });
     wk += '<div class="corner">All day</div>';
     days.forEach(function (iso) {
-      wk += '<div class="allday' + (iso === today ? " today" : "") + '">';
+      wk += '<div class="allday' + (iso === today ? " today" : "") + '" data-daypanel="' + iso + '">';
       events.filter(function (e) { return e.all_day && e.date === iso; }).forEach(function (e) {
         var p = opts.personByKey(e.person_key);
         wk += '<div class="adchip ' + p.cls + '"' + eventAttr(e, opts.canEdit) + ">" + opts.esc(e.title) + (e.sync_status === "error" || e.sync_status === "pending" ? " · not synced" : "") + "</div>";
@@ -163,22 +227,30 @@
     for (var h = H0 + 1; h < H1; h++) wk += '<span style="top:' + ((h - H0) / (H1 - H0) * 100) + '%">' + fmtHour(h) + "</span>";
     wk += "</div>";
     days.forEach(function (iso) {
-      wk += '<div class="col' + (iso === today ? " today" : "") + '">';
-      for (var hh = H0 + 1; hh < H1; hh++) wk += '<div class="hl" style="top:' + ((hh - H0) / (H1 - H0) * 100) + '%"></div>';
-      var timed = layoutTimed(events.filter(function (e) { return !e.all_day && e.date === iso; }).map(function (e) {
+      var mapped = events.filter(function (e) { return !e.all_day && e.date === iso; }).map(function (e) {
         return { id: e.id, title: e.title, person_key: e.person_key, hub_id: e.hub_id, sync_status: e.sync_status, s: hoursOf(e.start, opts.tz), e: hoursOf(e.end, opts.tz) };
-      }));
-      timed.forEach(function (e) {
+      });
+      var longs = mapped.filter(function (e) { return e.e - e.s >= 6; });
+      var shorts = mapped.filter(function (e) { return e.e - e.s < 6; });
+      var split = longs.length > 0 && shorts.length > 0;
+      wk += '<div class="col' + (iso === today ? " today" : "") + '" data-day="' + iso + '"' + (split ? ' data-split="1"' : "") + ">";
+      for (var hh = H0 + 1; hh < H1; hh++) wk += '<div class="hl" data-day="' + iso + '" data-hour="' + hh + '" style="top:' + ((hh - H0) / (H1 - H0) * 100) + '%"></div>';
+      var timed = layoutTimed(split ? shorts : mapped);
+      function paintEvent(e, long) {
         var top = (Math.max(e.s, H0) - H0) / (H1 - H0) * 100;
         var ht = (Math.min(e.e, H1) - Math.max(e.s, H0)) / (H1 - H0) * 100;
         var p = opts.personByKey(e.person_key);
         var cols = e.cols || 1;
         var col = e.col || 0;
-        var place = cols === 1
-          ? "left:4px;right:4px;"
-          : "left:calc(3px + " + col + " * ((100% - 6px) / " + cols + "));width:calc(((100% - 6px) / " + cols + ") - 3px);right:auto;";
-        wk += '<div class="ev ' + p.cls + (e.e - e.s < 0.8 ? " xs" : "") + (cols > 1 ? " split cols" + Math.min(cols, 4) : "") + '"' + eventAttr(e, opts.canEdit) + ' title="' + opts.esc(e.title) + '" style="top:calc(' + top + '% + 2px);height:calc(' + Math.max(ht, 4) + '% - 4px);' + place + '"><b>' + opts.esc(e.title) + (e.sync_status === "error" || e.sync_status === "pending" ? " · not synced" : "") + "</b>" + (e.e - e.s < 0.8 || cols > 2 ? "" : "<span>" + fmtT(e.s) + " – " + fmtT(e.e) + "</span>") + "</div>";
-      });
+        var place = long && split
+          ? "left:3px;width:52px;right:auto;"
+          : cols === 1 && !split
+            ? "left:4px;right:4px;"
+            : "left:calc(" + (split ? 60 : 3) + "px + " + col + " * ((100% - " + (split ? 63 : 6) + "px) / " + cols + "));width:calc(((100% - " + (split ? 63 : 6) + "px) / " + cols + ") - 3px);right:auto;";
+        wk += '<div class="ev ' + p.cls + (e.e - e.s < 0.8 ? " xs" : "") + (cols > 1 ? " split cols" + Math.min(cols, 4) : "") + '"' + eventAttr(e, opts.canEdit) + (long ? ' data-long="1"' : "") + ' data-eventid="' + opts.esc(e.id || "") + '" data-cluster="' + (e.cluster || 0) + '" data-col="' + col + '" data-cols="' + cols + '" data-span="' + (e.e - e.s).toFixed(2) + '" data-hour="' + Math.floor(e.s) + '" data-top="' + top.toFixed(2) + '" title="' + opts.esc(e.title) + '" style="top:calc(' + top + '% + 2px);height:calc(' + Math.max(ht, 4) + '% - 4px);' + place + '"><b>' + opts.esc(e.title) + (e.sync_status === "error" || e.sync_status === "pending" ? " · not synced" : "") + "</b>" + (e.e - e.s < 0.8 || cols > 2 ? "" : "<span>" + fmtT(e.s) + " – " + fmtT(e.e) + "</span>") + "</div>";
+      }
+      if (split) longs.forEach(function (e) { paintEvent(e, true); });
+      timed.forEach(function (e) { paintEvent(e, false); });
       if (iso === today) {
         var nowH = hoursOf(new Date().toISOString(), opts.tz);
         if (nowH >= H0 && nowH <= H1) wk += '<div class="nowline" style="top:' + ((nowH - H0) / (H1 - H0) * 100) + '%"></div>';
@@ -194,7 +266,7 @@
     for (var c = 0; c < 42; c++) {
       var iso = opts.addDays(gridStart, c);
       var out = iso.slice(0, 7) !== state.calMonth;
-      mo += '<div class="mc' + (out ? " out" : "") + (iso === today ? " today" : "") + '"><div class="n">' + Number(iso.slice(8)) + "</div>";
+      mo += '<div class="mc' + (out ? " out" : "") + (iso === today ? " today" : "") + '" data-daypanel="' + iso + '"><div class="n">' + Number(iso.slice(8)) + "</div>";
       events.filter(function (e) { return e.date === iso; }).slice(0, 3).forEach(function (e) {
         mo += '<div class="mev ' + opts.personByKey(e.person_key).cls + '"' + eventAttr(e, opts.canEdit) + ">" + opts.esc(e.title) + "</div>";
       });
@@ -215,5 +287,9 @@
     );
   }
 
-  global.FamilyCalendar = { render: render, demoEvents: demoEvents };
+  window.addEventListener("resize", function () {
+    fitOverlapColumns(document.getElementById("calendar"));
+  });
+
+  global.FamilyCalendar = { render: render, demoEvents: demoEvents, fitOverlapColumns: fitOverlapColumns };
 })(window);
