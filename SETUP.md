@@ -92,7 +92,7 @@ Also in Supabase: **Authentication** → **URL configuration**.
 
 - Set **Site URL** to `https://nicktalvy.github.io/FamilyHub2/`
 - Add that same address under **Redirect URLs**
-- While testing the pull request before merge, also add the preview address you are using (see Part 5)
+- While testing on a computer before merge, also add `http://localhost:8000`
 
 ---
 
@@ -120,11 +120,17 @@ v1 must keep running on `main` until you approve v2.
 
 GitHub Pages can serve only one branch. Leave Pages on `main` so the kitchen iPad keeps v1.
 
-To try v2 with real sign-in before merging, open the pull request branch on a computer or phone browser, not on the kitchen iPad Home Screen app. The simplest public preview is:
+There is no good hosted preview for this pull request. GitHub Pages can serve only `main`, and the usual “open this GitHub file as a website” links either block the branch or show the page as plain text.
 
-`https://raw.githack.com/NickTalvy/FamilyHub2/cursor/family-hub-v2-phase1-9366/index.html`
+The simplest way that leaves v1 on the iPad:
 
-Add that preview origin to Supabase **Redirect URLs** first. Sign in as Nick or Sarah. Do not change the GitHub Pages source until you are ready to merge.
+1. On a computer, open the pull request on GitHub and download the branch ZIP, or clone the repo and switch to `cursor/family-hub-v2-phase1-9366`.
+2. In that folder, start a tiny local server. On a Mac: open Terminal in the folder and run `python3 -m http.server 8000`.
+3. In the computer browser, open `http://localhost:8000`.
+4. In Supabase → Authentication → URL configuration, add `http://localhost:8000` to Redirect URLs.
+5. Sign in as Nick or Sarah.
+
+Do not do this test on the kitchen iPad Home Screen app, and do not change the GitHub Pages source until you are ready to merge.
 
 ### When you are ready to switch the iPad to v2
 
@@ -206,8 +212,8 @@ After install, a change made on a phone should show up on the iPad within a few 
 
 1. Review this pull request. Do not merge until you are happy.
 2. In the SQL editor, run `004_star_adjust.sql` once.
-3. In Authentication → URL configuration, add the preview URL from Part 5, and keep the GitHub Pages URL for later.
-4. Open the preview URL, sign in as Nick or Sarah, set the parent PIN, and set each kid’s star balance from v1.
+3. In Authentication → URL configuration, add `http://localhost:8000` for the computer test, and keep the GitHub Pages URL for later.
+4. Open `http://localhost:8000` on a computer, sign in as Nick or Sarah, set the parent PIN, and set each kid’s star balance from v1.
 5. Upload a family photo and enter this month’s Rideout menu.
 6. When you approve, merge to `main` so GitHub Pages updates the iPad.
 7. Re-install the Home Screen app on the iPad, iPhone, and Android if the old icon is still v1.
