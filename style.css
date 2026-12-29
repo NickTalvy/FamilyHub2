@@ -400,8 +400,14 @@ body.night .ev{box-shadow:none;}
 
 /* ============ MEALS ============ */
 .mealsgrid{flex:1;min-height:0;display:grid;grid-template-columns:1fr 400px;gap:16px;}
-.menu{display:flex;flex-direction:column;min-height:0;padding:18px 20px;}
-.menutbl{flex:1;display:grid;grid-template-columns:110px repeat(5,1fr);grid-template-rows:56px 1fr 1fr;gap:8px;min-height:0;}
+.menu{display:flex;flex-direction:column;min-height:0;padding:18px 20px;overflow:auto;}
+.monthmenu{margin-top:12px;display:flex;flex-direction:column;gap:6px;}
+.menuline{display:flex;justify-content:space-between;gap:10px;text-align:left;padding:8px 10px;border-radius:12px;background:var(--card2);font-weight:800;}
+.menuline span{font-weight:700;color:var(--ink2);}
+.menupreview{width:100%;border-collapse:collapse;margin-top:10px;font-size:14px;}
+.menupreview th,.menupreview td{border-bottom:1px solid var(--line);padding:6px;text-align:left;}
+.school .m b{font-size:22px;}
+.menutbl{flex:0 0 auto;display:grid;grid-template-columns:110px repeat(5,1fr);grid-template-rows:56px minmax(88px,auto) minmax(88px,auto);gap:8px;}
 .menutbl .dh{display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:14px;}
 .menutbl .dh b{font-size:18px;font-weight:900;}
 .menutbl .dh span{font-size:13px;font-weight:800;color:var(--muted);}
@@ -657,6 +663,7 @@ input, textarea, select {
   .hero { min-height: 180px; }
   .hero .clock { font-size: 72px; }
   .choresgrid, .mealsgrid, .taskgrid, .hist, .settingsgrid { display: flex; flex-direction: column; }
+  .menutbl { grid-template-columns: 72px repeat(5, minmax(72px, 1fr)); overflow: auto; }
   .groc { grid-row: auto; grid-column: auto; }
   .menutbl { grid-template-columns: 70px repeat(5, minmax(90px, 1fr)); overflow: auto; }
   .calwrap { overflow: auto; }

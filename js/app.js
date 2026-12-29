@@ -274,10 +274,23 @@
     for (var i = 0; i < 5; i++) {
       menus.push({
         menu_date: addDays(mon, i),
-        breakfast_main: sampleB[i][0],
-        breakfast_sides: sampleB[i][1],
-        lunch_main: sampleL[i][0],
-        lunch_sides: sampleL[i][1]
+        breakfast: sampleB[i][0] + " · " + sampleB[i][1],
+        lunch: sampleL[i][0] + " · " + sampleL[i][1],
+        note: ""
+      });
+    }
+    menus.push({
+      menu_date: addDays(mon, 7),
+      breakfast: "",
+      lunch: "",
+      note: "No school"
+    });
+    for (var n = 1; n < 5; n++) {
+      menus.push({
+        menu_date: addDays(mon, 7 + n),
+        breakfast: sampleB[n][0] + " · " + sampleB[n][1],
+        lunch: sampleL[n][0] + " · " + sampleL[n][1],
+        note: ""
       });
     }
     var dinners = [
@@ -717,7 +730,22 @@
           sb.from("prize_redemptions").select("*").eq("household_id", hid),
           sb.from("star_events").select("*").eq("household_id", hid).order("created_at", { ascending: false }).limit(200),
           sb.from("tasks").select("*").eq("household_id", hid),
-          sb.from("school_menus").select("*").eq("household_id", hid),
+          sb.from("school_menu").select("*").eq("household_id", hid).then(function (menuRes) {
+            if (!menuRes.error) return menuRes;
+            return sb.from("school_menus").select("*").eq("household_id", hid).then(function (oldRes) {
+              return {
+                error: oldRes.error,
+                data: (oldRes.data || []).map(function (m) {
+                  return {
+                    menu_date: m.menu_date,
+                    breakfast: [m.breakfast_main, m.breakfast_sides].filter(Boolean).join(" · "),
+                    lunch: [m.lunch_main, m.lunch_sides].filter(Boolean).join(" · "),
+                    note: ""
+                  };
+                })
+              };
+            });
+          }),
           sb.from("dinners").select("*").eq("household_id", hid),
           sb.from("grocery_items").select("*").eq("household_id", hid).order("created_at")
         ]).then(function (parts) {
@@ -870,10 +898,16 @@
       );
     },
     saveMenus: function (rows) {
-      return sb.from("school_menus").upsert(
+      return sb.from("school_menu").upsert(
         rows.map(function (r) {
-          r.household_id = store.household.id;
-          return r;
+          return {
+            household_id: store.household.id,
+            menu_date: r.menu_date,
+            breakfast: r.breakfast || "",
+            lunch: r.lunch || "",
+            note: r.note || "",
+            updated_at: new Date().toISOString()
+          };
         }),
         { onConflict: "household_id,menu_date" }
       );
@@ -1237,6 +1271,43 @@
       return m.menu_date === iso;
     })[0];
   }
+  function menuHasFood(m) {
+    return !!(m && (m.breakfast || m.lunch || m.note));
+  }
+  function schoolFocus() {
+    var today = ymd();
+    var hour = parseInt(new Intl.DateTimeFormat("en-US", { timeZone: TZ, hour: "numeric", hour12: false }).format(new Date()), 10);
+    var dow = new Date(today + "T12:00:00").getDay();
+    var weekend = dow === 0 || dow === 6;
+    var iso = today;
+    var label = "Today";
+    if (weekend || hour >= 14) {
+      iso = addDays(today, 1);
+      while ([0, 6].indexOf(new Date(iso + "T12:00:00").getDay()) >= 0) iso = addDays(iso, 1);
+      label = iso === addDays(today, 1) ? "Tomorrow" : weekdayShort(iso);
+    }
+    return { iso: iso, label: label, menu: menuFor(iso) };
+  }
+  function schoolCardHtml() {
+    var focus = schoolFocus();
+    if (!menuHasFood(focus.menu)) return "";
+    var m = focus.menu;
+    var closed = /no school/i.test(m.note || "");
+    return (
+      '<div class="card school"><div class="chead" style="margin-bottom:10px"><h2>At school today</h2><span class="sub">' +
+      esc(focus.label) +
+      '</span></div><div class="ml">' +
+      (closed
+        ? '<div class="m"><div class="k">🏫 No school</div><b>' + esc(m.note) + "</b></div>"
+        : '<div class="m"><div class="k">🥞 Breakfast</div><b>' +
+          esc(m.breakfast || "—") +
+          '</b></div><div class="m"><div class="k">🍗 Lunch</div><b>' +
+          esc(m.lunch || "—") +
+          "</b></div>" +
+          (m.note ? '<div class="muted" style="margin-top:8px;font-weight:800">' + esc(m.note) + "</div>" : "")) +
+      "</div></div>"
+    );
+  }
   function renderToday() {
     var now = new Date();
     var p = nyParts(now);
@@ -1244,8 +1315,6 @@
     var tom = addDays(today, 1);
     var agenda = agendaItems(today);
     var tomorrow = agendaItems(tom);
-    var menu = menuFor(today);
-    var menuTom = menuFor(tom);
     var pending = pendingApprovals();
     var next = agenda.filter(function (t) {
       return t.due_at && new Date(t.due_at) >= now;
@@ -1380,25 +1449,8 @@
       '</div><div class="mt">' +
       (next ? fmtTime(new Date(next.due_at)) + " · " + esc(next.whoName) : "Enjoy the rest of the day") +
       "</div></div>" +
-      '<div class="card school"><div class="chead" style="margin-bottom:10px"><h2>Rideout menu</h2><span class="sub">' +
-      (menu ? "Today" : "Add on Meals") +
-      '</span></div><div class="ml"><div class="m"><div class="k">🥞 Breakfast</div><b>' +
-      esc(menu ? menu.breakfast_main || "—" : "Not entered") +
-      "</b><span>" +
-      esc(menu ? menu.breakfast_sides : "") +
-      '</span></div><div class="m"><div class="k">🍗 Lunch</div><b>' +
-      esc(menu ? menu.lunch_main || "—" : "Not entered") +
-      "</b><span>" +
-      esc(menu ? menu.lunch_sides : "") +
-      "</span></div></div>" +
-      (menuTom
-        ? '<div class="muted" style="margin-top:8px;font-weight:700">Tomorrow: ' +
-          esc(menuTom.breakfast_main) +
-          " · " +
-          esc(menuTom.lunch_main) +
-          "</div>"
-        : "") +
-      '</div><div class="card grow photo-card">' +
+      schoolCardHtml() +
+      '<div class="card grow photo-card">' +
       (store.photoUrl
         ? '<img src="' + esc(store.photoUrl) + '" alt="Family photo">'
         : '<div class="photo-ph">Family photo · add it in Settings</div>') +
@@ -2226,10 +2278,12 @@
       t +=
         '<div class="mcell' +
         (iso === today ? " today" : "") +
-        '"><b>' +
-        esc(m.breakfast_main || "—") +
+        '"' +
+        (demo || isParent() ? ' data-editmenu="' + iso + '"' : "") +
+        "><b>" +
+        esc(m.note && /no school/i.test(m.note) ? "No school" : m.breakfast || "—") +
         "</b><span>" +
-        esc(m.breakfast_sides || "") +
+        esc(m.note && !/no school/i.test(m.note) ? m.note : "") +
         "</span></div>";
     });
     t += '<div class="rl"><span class="e">🍽️</span>Lunch</div>';
@@ -2238,10 +2292,12 @@
       t +=
         '<div class="mcell' +
         (iso === today ? " today" : "") +
-        '"><b>' +
-        esc(m.lunch_main || "—") +
+        '"' +
+        (demo || isParent() ? ' data-editmenu="' + iso + '"' : "") +
+        "><b>" +
+        esc(m.note && /no school/i.test(m.note) ? "No school" : m.lunch || "—") +
         "</b><span>" +
-        esc(m.lunch_sides || "") +
+        esc("") +
         "</span></div>";
     });
     t += "</div>";
@@ -2314,11 +2370,14 @@
       icon("left") +
       '</button><button class="btn" data-week="0">This week</button><button class="btn" data-week="1">' +
       icon("right") +
-      '</button><button class="btn primary" data-addmenu="1">' +
-      icon("plus") +
-      "Add menu</button></div></div>" +
-      '<div class="mealsgrid" style="grid-template-rows:1.25fr 1fr"><div class="card menu"><div class="chead"><h2>🏫 Rideout Elementary menu</h2><span class="sub">Breakfast & lunch</span></div>' +
+      '</button>' +
+      (demo || isParent()
+        ? '<button class="btn" data-editmenu="' + today + '">Edit day</button><button class="btn primary" data-addmenu="1">' + icon("plus") + "Paste month</button>"
+        : "") +
+      '</div></div>' +
+      '<div class="mealsgrid" style="grid-template-rows:1.25fr 1fr"><div class="card menu"><div class="chead"><h2>🏫 Rideout Elementary menu</h2><span class="sub">Breakfast & lunch · Charlotte and Collin</span></div>' +
       t +
+      schoolMonthHtml(mon) +
       '</div><div class="card dinner"><div class="chead"><h2>Family dinners</h2><span class="sub">Tap a day to change</span></div><div class="dgrid">' +
       dn +
       '</div></div><div class="card groc"><div class="chead"><h2>Grocery list</h2><span class="pill">' +
@@ -2669,7 +2728,7 @@
       " " +
       p.day +
       "</div>" +
-      (tom ? '<div class="n">🥞 Tomorrow breakfast: ' + esc(tom.breakfast_main) + "</div>" : "") +
+      (tom ? '<div class="n">🥞 Tomorrow breakfast: ' + esc(tom.breakfast || tom.note || "") + "</div>" : "") +
       '</div><div class="hint">Tap anywhere to wake</div>';
   }
   function showSaver(on) {
@@ -2878,11 +2937,119 @@
     );
   }
 
+  function schoolMonthHtml(mon) {
+    var start = mon.slice(0, 7) + "-01";
+    var rows = (store.menus || []).filter(function (m) {
+      return String(m.menu_date || "").slice(0, 7) === start.slice(0, 7);
+    }).sort(function (a, b) {
+      return String(a.menu_date).localeCompare(String(b.menu_date));
+    });
+    if (!rows.length) return '<div class="monthmenu muted">No school menu saved for this month yet.</div>';
+    return (
+      '<div class="monthmenu"><div class="chead"><h2>This month</h2></div>' +
+      rows.map(function (m) {
+        return (
+          '<button class="menuline" data-editmenu="' + esc(m.menu_date) + '"><b>' +
+          esc(weekdayShort(m.menu_date) + " " + m.menu_date.slice(5).replace("-", "/")) +
+          "</b><span>" +
+          esc(m.note && /no school/i.test(m.note) ? m.note : (m.breakfast || "—") + " · " + (m.lunch || "—")) +
+          "</span></button>"
+        );
+      }).join("") +
+      "</div>"
+    );
+  }
+
+  function parseMenuDate(text, yearHint) {
+    var raw = String(text || "").trim();
+    var iso = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (iso) return iso[1] + "-" + iso[2] + "-" + iso[3];
+    var slash = raw.match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?$/);
+    if (slash) {
+      var year = slash[3] ? (slash[3].length === 2 ? "20" + slash[3] : slash[3]) : String(yearHint);
+      return year + "-" + String(slash[1]).padStart(2, "0") + "-" + String(slash[2]).padStart(2, "0");
+    }
+    var months = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+    var named = raw.match(/^([A-Za-z]+)\.?\s+(\d{1,2})(?:,?\s*(\d{4}))?$/);
+    if (named && months[named[1].slice(0, 3).toLowerCase()]) {
+      var y = named[3] || String(yearHint);
+      return y + "-" + String(months[named[1].slice(0, 3).toLowerCase()]).padStart(2, "0") + "-" + String(named[2]).padStart(2, "0");
+    }
+    return "";
+  }
+
+  function parseMenuPaste(text) {
+    var yearHint = Number((state.mealWeek || ymd()).slice(0, 4));
+    var rows = [];
+    String(text || "").split(/\n+/).forEach(function (line) {
+      line = line.trim();
+      if (!line) return;
+      var dateText = "";
+      var rest = line;
+      var split = line.match(/^(.+?)\s*[:\-–]\s*(.+)$/);
+      if (split) {
+        dateText = split[1];
+        rest = split[2];
+      }
+      var date = parseMenuDate(dateText, yearHint);
+      if (!date) return;
+      if (!/\d{4}/.test(dateText) && date < addDays(state.mealWeek || ymd(), -60)) {
+        date = String(Number(date.slice(0, 4)) + 1) + date.slice(4);
+      }
+      if (/no school/i.test(rest)) {
+        rows.push({ menu_date: date, breakfast: "", lunch: "", note: "No school" });
+        return;
+      }
+      var breakfast = "";
+      var lunch = "";
+      var bl = rest.match(/B:\s*(.+?)\s+L:\s*(.+)$/i);
+      if (bl) {
+        breakfast = bl[1].trim();
+        lunch = bl[2].trim();
+      } else if (rest.indexOf("|") >= 0) {
+        var bits = rest.split("|");
+        breakfast = (bits[0] || "").replace(/^breakfast\s*/i, "").trim();
+        lunch = (bits[1] || "").replace(/^lunch\s*/i, "").trim();
+      } else {
+        breakfast = rest;
+      }
+      rows.push({ menu_date: date, breakfast: breakfast, lunch: lunch, note: "" });
+    });
+    return rows;
+  }
+
+  function menuPreviewHtml(rows) {
+    if (!rows.length) return '<p class="muted">No days recognized yet.</p>';
+    return (
+      '<table class="menupreview"><tr><th>Date</th><th>Breakfast</th><th>Lunch</th><th>Note</th></tr>' +
+      rows.map(function (r) {
+        return "<tr><td>" + esc(r.menu_date) + "</td><td>" + esc(r.breakfast) + "</td><td>" + esc(r.lunch) + "</td><td>" + esc(r.note) + "</td></tr>";
+      }).join("") +
+      "</table>"
+    );
+  }
+
   function menuModal() {
+    state.menuPreview = [];
     openModal(
-      "<h3>Rideout monthly menu</h3><p>Paste one school day per line:<br><b>YYYY-MM-DD | breakfast | breakfast sides | lunch | lunch sides</b></p>" +
-        '<textarea class="pastebox" id="menuPaste" placeholder="2027-01-04 | Pancakes | Sausage, fruit cup | Chicken tenders | Mash, green beans"></textarea>' +
-        '<div class="mbtns"><button data-close="1">Cancel</button><button class="go" data-savemenu="1">Save menu</button></div>',
+      "<h3>Paste school menu</h3><p>One day per line, like <b>Jan 5: Pancakes | Chicken tenders</b> or <b>1/5 - B: Pancakes L: Pizza</b>.</p>" +
+        '<textarea class="pastebox" id="menuPaste" placeholder="Jan 5: Pancakes | Chicken tenders"></textarea>' +
+        '<div id="menuPreview"></div>' +
+        '<div class="mbtns"><button data-close="1">Cancel</button><button data-previewmenu="1">Preview</button><button class="go" data-savemenu="1">Save menu</button></div>',
+      true
+    );
+  }
+
+  function editMenuModal(iso) {
+    var m = menuFor(iso) || { menu_date: iso, breakfast: "", lunch: "", note: "" };
+    var closed = /no school/i.test(m.note || "");
+    openModal(
+      "<h3>Edit " + esc(longDate(iso)) + "</h3>" +
+        '<label class="field"><span>Breakfast</span><input id="menuBreakfast" value="' + esc(m.breakfast || "") + '"></label>' +
+        '<label class="field"><span>Lunch</span><input id="menuLunch" value="' + esc(m.lunch || "") + '"></label>' +
+        '<label class="field"><span>Note</span><input id="menuNote" value="' + esc(closed ? "" : m.note || "") + '"></label>' +
+        '<label class="field"><span>No school</span><select id="menuClosed"><option value="0"' + (!closed ? " selected" : "") + ">School day</option><option value=\"1\"" + (closed ? " selected" : "") + ">No school</option></select></label>" +
+        '<div class="mbtns"><button data-close="1">Cancel</button><button class="go" data-savemenuday="' + esc(iso) + '">Save day</button></div>',
       true
     );
   }
@@ -2898,7 +3065,7 @@
       closeDayPanel();
       return;
     }
-    var t = ev.target.closest("button, .gi, .task, .saver, .dcell, .more, [data-hubevent], [data-feedevent], [data-daypanel], [data-hourpanel], .col, .hl, .allday");
+    var t = ev.target.closest("button, .gi, .task, .saver, .dcell, .more, .mcell, [data-editmenu], [data-hubevent], [data-feedevent], [data-daypanel], [data-hourpanel], .col, .hl, .allday");
     if (!t) return;
     if (t.tagName === "BUTTON") ev.preventDefault();
     if (t.classList.contains("saver") || t.id === "saver") {
@@ -3026,29 +3193,48 @@
       menuModal();
       return;
     }
-    if (t.dataset.savemenu) {
-      var lines = (document.getElementById("menuPaste").value || "").split(/\n+/);
-      var rows = [];
-      lines.forEach(function (line) {
-        var bits = line.split("|").map(function (s) {
-          return s.trim();
-        });
-        if (bits.length >= 4 && /^\d{4}-\d{2}-\d{2}$/.test(bits[0])) {
-          rows.push({
-            menu_date: bits[0],
-            breakfast_main: bits[1] || "",
-            breakfast_sides: bits[2] || "",
-            lunch_main: bits[3] || "",
-            lunch_sides: bits[4] || ""
-          });
-        }
+    if (t.dataset.editmenu) {
+      if (!demo && !isParent()) return;
+      editMenuModal(t.dataset.editmenu);
+      return;
+    }
+    if (t.dataset.previewmenu) {
+      state.menuPreview = parseMenuPaste(document.getElementById("menuPaste").value || "");
+      var preview = document.getElementById("menuPreview");
+      if (preview) preview.innerHTML = menuPreviewHtml(state.menuPreview);
+      return;
+    }
+    if (t.dataset.savemenuday) {
+      var closed = document.getElementById("menuClosed").value === "1";
+      var dayRow = {
+        menu_date: t.dataset.savemenuday,
+        breakfast: closed ? "" : document.getElementById("menuBreakfast").value.trim(),
+        lunch: closed ? "" : document.getElementById("menuLunch").value.trim(),
+        note: closed ? "No school" : document.getElementById("menuNote").value.trim()
+      };
+      api().saveMenus([dayRow]).then(function () {
+        toast("School day saved");
+        closeModal();
+        return refresh();
+      }).catch(function (e) {
+        toast(e.message || "Could not save the school day. Run 011_school_menu.sql first.");
       });
+      return;
+    }
+    if (t.dataset.savemenu) {
+      var rows = state.menuPreview && state.menuPreview.length
+        ? state.menuPreview
+        : parseMenuPaste(document.getElementById("menuPaste").value || "");
+      if (!rows.length) { toast("No school days recognized"); return; }
       api()
         .saveMenus(rows)
         .then(function () {
           toast("Saved " + rows.length + " school days");
           closeModal();
           return refresh();
+        })
+        .catch(function (e) {
+          toast(e.message || "Could not save the menu. Run 011_school_menu.sql first.");
         });
       return;
     }
@@ -3641,7 +3827,7 @@
       });
       if (!demo) {
         var channel = sb.channel("family-hub");
-        ["households", "members", "chores", "prizes", "chore_completions", "prize_redemptions", "star_events", "tasks", "school_menus", "dinners", "grocery_items", "countdowns"].forEach(function (table) {
+        ["households", "members", "chores", "prizes", "chore_completions", "prize_redemptions", "star_events", "tasks", "school_menu", "dinners", "grocery_items", "countdowns"].forEach(function (table) {
           channel = channel.on("postgres_changes", { event: "*", schema: "public", table: table }, function () {
             if (!focusedField()) refresh();
           });
