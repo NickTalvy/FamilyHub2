@@ -28,6 +28,26 @@
     }).format(new Date(iso));
   }
 
+  function googleIdFromFeedEvent(feedEvent) {
+    var raw = String((feedEvent && (feedEvent.google_event_id || feedEvent.uid || feedEvent.id)) || "");
+    if (!raw) return "";
+    var parts = raw.split(":");
+    var uid = parts.length >= 3 ? parts.slice(1, -1).join(":") : raw;
+    uid = uid.replace(/@google\.com$/i, "");
+    return uid;
+  }
+
+  function idsMatch(feedId, googleId) {
+    if (!feedId || !googleId) return false;
+    var a = String(feedId);
+    var b = String(googleId);
+    if (a === b) return true;
+    if (a.indexOf(b) >= 0) return true;
+    var stripped = a.replace(/@google\.com$/i, "");
+    if (stripped === b || stripped.indexOf(b + "_") === 0) return true;
+    return false;
+  }
+
   function expandHubEvent(ev, windowStart, windowEnd) {
     var out = [];
     var startDate = ev.all_day ? ev.start_date : ymdInNy(ev.starts_at);
@@ -35,7 +55,6 @@
       ? 86400000
       : Math.max(0, new Date(ev.ends_at || ev.starts_at) - new Date(ev.starts_at));
     function push(date) {
-      var startIso = ev.all_day ? date + "T00:00:00" : null;
       var startMs = ev.all_day ? Date.parse(date + "T12:00:00Z") : new Date(ev.starts_at).getTime() + (Date.parse(date + "T12:00:00Z") - Date.parse(startDate + "T12:00:00Z"));
       if (!ev.all_day) {
         var base = new Date(ev.starts_at);
@@ -79,19 +98,26 @@
     return out;
   }
 
-  function mergeCalendar(feedEvents, hubEvents, windowStart, windowEnd) {
+  function mergeCalendar(feedEvents, hubEvents, windowStart, windowEnd, hiddenGoogleIds) {
     var expanded = [];
     (hubEvents || []).forEach(function (ev) {
       expanded = expanded.concat(expandHubEvent(ev, windowStart, windowEnd));
     });
-    var googleIds = {};
+    var googleIds = [];
     expanded.forEach(function (e) {
-      if (e.google_event_id) googleIds[e.google_event_id] = true;
+      if (e.google_event_id) googleIds.push(e.google_event_id);
+    });
+    (hubEvents || []).forEach(function (ev) {
+      if (ev.google_event_id) googleIds.push(ev.google_event_id);
+    });
+    Object.keys(hiddenGoogleIds || {}).forEach(function (gid) {
+      if (hiddenGoogleIds[gid]) googleIds.push(gid);
     });
     var feeds = (feedEvents || []).filter(function (e) {
       var id = String(e.id || "");
-      return !Object.keys(googleIds).some(function (gid) {
-        return id.indexOf(gid) >= 0;
+      var extracted = googleIdFromFeedEvent(e);
+      return !googleIds.some(function (gid) {
+        return idsMatch(id, gid) || idsMatch(extracted, gid);
       });
     });
     return feeds.concat(expanded);
@@ -121,6 +147,7 @@
     colorId: colorId,
     expandHubEvent: expandHubEvent,
     mergeCalendar: mergeCalendar,
-    googlePayload: googlePayload
+    googlePayload: googlePayload,
+    googleIdFromFeedEvent: googleIdFromFeedEvent
   };
 })(typeof window !== "undefined" ? window : globalThis);

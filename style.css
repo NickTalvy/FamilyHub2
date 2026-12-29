@@ -234,6 +234,10 @@ body.night .countdown{background:linear-gradient(120deg,#3A3022,#3C2E24);}
 .legend span{display:flex;align-items:center;gap:6px;}
 .legend .dot{background:var(--c);}
 .src{display:flex;align-items:center;gap:7px;font-size:14px;font-weight:800;color:var(--muted);}
+.hublst{margin-top:14px;padding:16px 18px;}
+.hubrow{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;text-align:left;padding:10px 12px;border-radius:14px;background:var(--cs);color:var(--ci);margin-top:8px;}
+.hubrow b{font-size:16px;font-weight:800;}
+.hubrow span{font-size:13px;font-weight:700;opacity:.85;}
 .week{flex:1;min-height:0;display:grid;grid-template-columns:64px repeat(7,1fr);grid-template-rows:78px 64px 1fr;border-top:1px solid var(--line);}
 .week .dh{display:flex;flex-direction:column;align-items:center;justify-content:center;border-left:1px solid var(--line);}
 .week .dh .dn{font-size:14px;font-weight:900;letter-spacing:1px;text-transform:uppercase;color:var(--muted);}

@@ -350,6 +350,7 @@
           sync_status: "synced"
         }
       ],
+      googleTombstones: [],
       googleStatus: { connected: false, calendar_summary: "Family" }
     };
   }
@@ -376,9 +377,12 @@
     calMonth: ymd().slice(0, 7),
     filters: { nick: true, sarah: true, charlotte: true, collin: true, family: true },
     calendarEvents: [],
+    feedEvents: [],
+    hiddenGoogleIds: {},
     calendarFeedsStatus: [],
     calendarError: null,
-    calendarLoadedAt: 0
+    calendarLoadedAt: 0,
+    editingHubId: ""
   };
 
   function peopleMap() {
@@ -491,7 +495,7 @@
   /* ---------- demo store API ---------- */
   var DemoStore = {
     load: function () {
-      store = demoState();
+      if (!store) store = demoState();
       return Promise.resolve();
     },
     requestChore: function (choreId, memberId) {
@@ -713,10 +717,15 @@
             photoUrl: null,
             calendarFeeds: [],
             hubEvents: [],
+            googleTombstones: [],
             googleStatus: { connected: false }
           };
           var afterFeeds = sb.from("hub_events").select("*").eq("household_id", hid).then(function (hubRes) {
             if (!hubRes.error) store.hubEvents = hubRes.data || [];
+          }).then(function () {
+            return sb.from("hub_google_tombstones").select("google_event_id,hidden_until").eq("household_id", hid).then(function (tombRes) {
+              if (!tombRes.error) store.googleTombstones = tombRes.data || [];
+            });
           });
           if (meRes.data.role === "parent") {
             afterFeeds = afterFeeds.then(function () {
@@ -878,25 +887,78 @@
       });
   }
 
-  function loadCalendar(force) {
-    if (demo) {
-      state.calendarEvents = window.FamilyHubEvents.mergeCalendar(
-        window.FamilyCalendar.demoEvents({
+  function hiddenGoogleMap() {
+    var hidden = {};
+    Object.keys(state.hiddenGoogleIds || {}).forEach(function (id) {
+      hidden[id] = true;
+    });
+    (store.googleTombstones || []).forEach(function (row) {
+      if (!row.google_event_id) return;
+      if (row.hidden_until && new Date(row.hidden_until).getTime() < Date.now()) return;
+      hidden[row.google_event_id] = true;
+    });
+    (store.hubEvents || []).forEach(function (ev) {
+      if (ev.google_event_id) hidden[ev.google_event_id] = true;
+    });
+    return hidden;
+  }
+
+  function rememberHiddenGoogleId(id) {
+    if (!id) return;
+    state.hiddenGoogleIds[id] = true;
+    try {
+      var saved = JSON.parse(sessionStorage.getItem("familyhub.hiddenGoogle") || "{}");
+      saved[id] = Date.now() + 20 * 60 * 1000;
+      sessionStorage.setItem("familyhub.hiddenGoogle", JSON.stringify(saved));
+    } catch (e) {}
+  }
+
+  function restoreHiddenGoogleIds() {
+    try {
+      var saved = JSON.parse(sessionStorage.getItem("familyhub.hiddenGoogle") || "{}");
+      Object.keys(saved).forEach(function (id) {
+        if (saved[id] > Date.now()) state.hiddenGoogleIds[id] = true;
+      });
+    } catch (e) {}
+  }
+
+  function rebuildCalendar() {
+    var feeds = demo
+      ? window.FamilyCalendar.demoEvents({
           ymd: ymd,
           startOfWeek: startOfWeek,
           addDays: addDays,
           nyWall: nyWall
-        }),
-        store.hubEvents || [],
-        Date.now() - 7 * 86400000,
-        Date.now() + 42 * 86400000
-      );
+        })
+      : state.feedEvents || [];
+    state.calendarEvents = window.FamilyHubEvents.mergeCalendar(
+      feeds,
+      store.hubEvents || [],
+      Date.now() - 7 * 86400000,
+      Date.now() + 42 * 86400000,
+      hiddenGoogleMap()
+    );
+  }
+
+  function paintCalendarScreens() {
+    if (modalOpen()) return;
+    if (state.screen === "today" || state.screen === "calendar") renderScreen(state.screen);
+    else {
+      renderToday();
+      renderCalendar();
+    }
+  }
+
+  function loadCalendar(force) {
+    if (demo) {
+      rebuildCalendar();
       state.calendarFeedsStatus = [];
       state.calendarError = null;
       state.calendarLoadedAt = Date.now();
       return Promise.resolve();
     }
     if (!force && state.calendarLoadedAt && Date.now() - state.calendarLoadedAt < CAL_REFRESH_MS) {
+      rebuildCalendar();
       return Promise.resolve();
     }
     return sb.functions
@@ -905,17 +967,14 @@
         if (res.error) throw res.error;
         var data = res.data || {};
         if (data.error) throw new Error(data.error);
-        state.calendarEvents = window.FamilyHubEvents.mergeCalendar(
-          data.events || [],
-          store.hubEvents || [],
-          Date.now() - 7 * 86400000,
-          Date.now() + 42 * 86400000
-        );
+        state.feedEvents = data.events || [];
+        rebuildCalendar();
         state.calendarFeedsStatus = data.feeds || [];
         state.calendarError = null;
         state.calendarLoadedAt = Date.now();
       })
       .catch(function () {
+        rebuildCalendar();
         state.calendarError = state.calendarEvents.length
           ? "Could not refresh Google Calendar right now. Showing the last events that loaded."
           : "Could not refresh Google Calendar right now. The rest of Family Hub still works.";
@@ -1315,6 +1374,26 @@
       '</span></div><div class="emo">🎈</div></div></div>';
   }
 
+  function hubManageHtml() {
+    if (!(demo || isParent())) return "";
+    var rows = (store.hubEvents || []).slice().sort(function (a, b) {
+      return String(a.starts_at || a.start_date || "").localeCompare(String(b.starts_at || b.start_date || ""));
+    });
+    if (!rows.length) return "";
+    return (
+      '<div class="card hublst"><div class="chead"><h2>Hub events</h2><span class="sub">Tap to edit or delete a duplicate</span></div>' +
+      rows.map(function (ev) {
+        var when = ev.all_day ? longDate(ev.start_date) : longDate(ymd(new Date(ev.starts_at)));
+        return (
+          '<button class="hubrow ' + personByKey(ev.assignee).cls + '" data-hubevent="' + ev.id + '">' +
+          "<b>" + esc(ev.title) + "</b><span>" + esc(personByKey(ev.assignee).name) + " · " + esc(when) +
+          (ev.sync_status === "error" ? " · not synced" : "") + "</span></button>"
+        );
+      }).join("") +
+      "</div>"
+    );
+  }
+
   function renderCalendar() {
     document.getElementById("calendar").innerHTML = window.FamilyCalendar.render({
       state: state,
@@ -1333,7 +1412,7 @@
       esc: esc,
       icon: icon,
       canEdit: demo || isParent()
-    });
+    }) + hubManageHtml();
   }
 
   function hubEventModal(ev) {
@@ -1358,8 +1437,10 @@
       var hh = String(parseInt(new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", hour12: false }).format(d), 10)).padStart(2, "0");
       return date + "T" + hh + ":" + p.minute;
     }
+    state.editingHubId = ev.id || "";
     openModal(
       "<h3>" + (ev.id ? "Edit event" : "New event") + "</h3>" +
+        '<input type="hidden" id="evId" value="' + esc(ev.id || "") + '">' +
         '<label class="field"><span>Title</span><input id="evTitle" value="' + esc(ev.title) + '"></label>' +
         '<label class="field"><span>Who</span><select id="evWho">' +
         filterKeys().map(function (k) {
@@ -1383,8 +1464,9 @@
     var startVal = document.getElementById("evStart").value;
     var endVal = document.getElementById("evEnd").value;
     var allDay = document.getElementById("evAllDay").value === "1";
+    var formId = (document.getElementById("evId") || {}).value || "";
     return {
-      id: id || "",
+      id: formId || state.editingHubId || id || "",
       title: document.getElementById("evTitle").value.trim(),
       notes: document.getElementById("evNotes").value.trim(),
       assignee: document.getElementById("evWho").value,
@@ -1398,12 +1480,41 @@
     };
   }
 
-  function syncHubEvent(id, deleting) {
+  function syncHubEvent(id, deleting, updating) {
     if (demo) return Promise.resolve();
-    return sb.functions.invoke("family-events-sync", { body: { action: "sync", event_id: id, delete_id: deleting ? id : null } }).then(function (res) {
+    return sb.functions.invoke("family-events-sync", { body: { action: "sync", event_id: id, delete_id: deleting ? id : null, update: !!updating } }).then(function (res) {
       if (res.error) throw res.error;
       if (res.data && res.data.error) throw new Error(res.data.error);
+      var failed = ((res.data && res.data.results) || []).filter(function (r) { return r && r.ok === false; })[0];
+      if (failed) throw new Error(failed.error || "Google sync failed");
     });
+  }
+
+  function applyHubLocal(payload) {
+    store.hubEvents = store.hubEvents || [];
+    if (payload.id) {
+      var found = false;
+      store.hubEvents = store.hubEvents.map(function (e) {
+        if (e.id !== payload.id) return e;
+        found = true;
+        return Object.assign({}, e, payload);
+      });
+      if (!found) store.hubEvents.push(payload);
+    } else {
+      payload.id = payload.id || uid();
+      store.hubEvents.push(payload);
+    }
+    rebuildCalendar();
+    paintCalendarScreens();
+    return payload.id;
+  }
+
+  function removeHubLocal(id) {
+    var existing = (store.hubEvents || []).filter(function (e) { return e.id === id; })[0];
+    if (existing && existing.google_event_id) rememberHiddenGoogleId(existing.google_event_id);
+    store.hubEvents = (store.hubEvents || []).filter(function (e) { return e.id !== id; });
+    rebuildCalendar();
+    paintCalendarScreens();
   }
 
   /* ---------- CHORES ---------- */
@@ -2356,7 +2467,7 @@
       closeModal();
       return;
     }
-    var t = ev.target.closest("button, .gi, .task, .saver, .dcell, .more, [data-hubevent]");
+    var t = ev.target.closest("button, .gi, .task, .saver, .dcell, .more, [data-hubevent], [data-feedevent]");
     if (!t) return;
     if (t.tagName === "BUTTON") ev.preventDefault();
     if (t.classList.contains("saver") || t.id === "saver") {
@@ -2642,18 +2753,47 @@
       if (hub) hubEventModal(hub);
       return;
     }
+    if (t.dataset.feedevent) {
+      if (!demo && !isParent()) return;
+      var feedEv = (state.calendarEvents || []).filter(function (e) { return e.id === t.dataset.feedevent; })[0];
+      if (!feedEv) return;
+      var googleId = window.FamilyHubEvents.googleIdFromFeedEvent(feedEv);
+      openModal(
+        "<h3>" + esc(feedEv.title) + "</h3>" +
+          '<p class="muted">This copy came from Google Calendar. If it is a leftover duplicate, remove it from Google and the hub.</p>' +
+          '<div class="mbtns"><button data-close="1">Cancel</button>' +
+          '<button class="go" data-delfeedevent="' + esc(googleId) + '">Delete from Google</button></div>'
+      );
+      return;
+    }
+    if (t.dataset.delfeedevent) {
+      var dropId = t.dataset.delfeedevent;
+      rememberHiddenGoogleId(dropId);
+      rebuildCalendar();
+      var dropJob = demo
+        ? Promise.resolve()
+        : sb.functions.invoke("family-events-sync", { body: { action: "delete-google", google_event_id: dropId } }).then(function (res) {
+            if (res.error) throw res.error;
+            if (res.data && res.data.error) throw new Error(res.data.error);
+          });
+      dropJob.then(function () {
+        closeModal();
+        toast("Removed from Google");
+        return loadCalendar(true).then(function () { paintCalendarScreens(); });
+      }).catch(function (e) {
+        toast(e.message || "Could not delete the Google event");
+      });
+      return;
+    }
     if (t.dataset.saveevent !== undefined) {
       var payload = readHubForm(t.dataset.saveevent);
       if (!payload.title) { toast("Add a title"); return; }
+      var editing = !!payload.id;
       var saveJob;
+      closeModal();
       if (demo) {
-        if (payload.id) {
-          store.hubEvents = store.hubEvents.map(function (e) { return e.id === payload.id ? Object.assign(e, payload, { sync_status: "synced" }) : e; });
-        } else {
-          payload.id = uid();
-          payload.sync_status = "synced";
-          store.hubEvents.push(payload);
-        }
+        payload.sync_status = "synced";
+        applyHubLocal(payload);
         saveJob = Promise.resolve();
       } else {
         var row = {
@@ -2670,28 +2810,37 @@
           sync_status: "pending",
           updated_at: new Date().toISOString()
         };
-        saveJob = (payload.id
+        if (!editing) payload.id = (crypto.randomUUID && crypto.randomUUID()) || uid();
+        applyHubLocal(Object.assign({}, payload, { sync_status: "pending" }));
+        saveJob = (editing
           ? sb.from("hub_events").update(row).eq("id", payload.id).select("id").single()
-          : sb.from("hub_events").insert(row).select("id").single()
+          : sb.from("hub_events").insert(Object.assign({ id: payload.id }, row)).select("id").single()
         ).then(function (saved) {
           if (saved.error) throw saved.error;
-          return syncHubEvent(saved.data.id, false).catch(function () {});
+          if (saved.data.id !== payload.id) throw new Error("Save did not keep the same event");
+          return syncHubEvent(saved.data.id, false, editing).catch(function () {});
         });
       }
       saveJob.then(function () {
-        closeModal();
         toast("Event saved");
-        return refresh();
+        return refresh().then(function () {
+          return loadCalendar(true);
+        }).then(function () {
+          paintCalendarScreens();
+        });
       }).catch(function (e) { toast(e.message || "Could not save event"); });
       return;
     }
     if (t.dataset.delevent) {
       var delId = t.dataset.delevent;
-      var delJob = demo
-        ? Promise.resolve().then(function () { store.hubEvents = store.hubEvents.filter(function (e) { return e.id !== delId; }); })
-        : syncHubEvent(delId, true);
-      delJob.then(function () { closeModal(); return refresh(); }).catch(function (e) {
+      closeModal();
+      removeHubLocal(delId);
+      var delJob = demo ? Promise.resolve() : syncHubEvent(delId, true);
+      delJob.then(function () {
+        return refresh().then(function () { return loadCalendar(true); }).then(function () { paintCalendarScreens(); });
+      }).catch(function (e) {
         toast(e.message || "Could not delete the Google event. The hub event was kept.");
+        return refresh();
       });
       return;
     }
@@ -2949,6 +3098,7 @@
   }
 
   function startApp() {
+    restoreHiddenGoogleIds();
     document.body.classList.toggle("night", state.night);
     document.getElementById("demoBadge").classList.toggle("hidden", !demo);
     document.getElementById("syncPill").classList.toggle("hidden", demo);
@@ -2976,6 +3126,14 @@
         ["households", "members", "chores", "prizes", "chore_completions", "prize_redemptions", "star_events", "tasks", "school_menus", "dinners", "grocery_items"].forEach(function (table) {
           channel = channel.on("postgres_changes", { event: "*", schema: "public", table: table }, function () {
             if (!focusedField()) refresh();
+          });
+        });
+        channel = channel.on("postgres_changes", { event: "*", schema: "public", table: "hub_events" }, function () {
+          if (modalOpen() || focusedField()) return;
+          refresh().then(function () {
+            return loadCalendar(true);
+          }).then(function () {
+            paintCalendarScreens();
           });
         });
         channel.subscribe();

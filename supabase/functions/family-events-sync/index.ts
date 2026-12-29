@@ -20,6 +20,23 @@ function googleTitle(assignee: string, title: string, personName: string) {
   return (personName || assignee) + ": " + title;
 }
 
+async function hideGoogleCopy(
+  admin: ReturnType<typeof createClient>,
+  householdId: string,
+  googleEventId: string | null | undefined,
+) {
+  if (!googleEventId) return;
+  await admin.from("hub_google_tombstones").upsert({
+    household_id: householdId,
+    google_event_id: googleEventId,
+    hidden_until: new Date(Date.now() + 20 * 60 * 1000).toISOString(),
+  }).then(() => {}, () => {});
+}
+
+async function invalidateFeedCache(admin: ReturnType<typeof createClient>, householdId: string) {
+  await admin.from("calendar_feed_cache").delete().eq("household_id", householdId).then(() => {}, () => {});
+}
+
 function payload(ev: Record<string, string | boolean | null>, personName: string) {
   const assignee = String(ev.assignee || "family");
   const body: Record<string, unknown> = {
@@ -144,11 +161,25 @@ Deno.serve(async (req) => {
     const calendarId = conn.calendar_id;
     if (!calendarId) return json({ error: "Pick which Google calendar to write to" }, 400);
 
+    if (action === "delete-google") {
+      const googleEventId = String(body.google_event_id || "");
+      if (!googleEventId) return json({ error: "Missing Google event" }, 400);
+      const del = await fetch(
+        "https://www.googleapis.com/calendar/v3/calendars/" + encodeURIComponent(calendarId) + "/events/" + encodeURIComponent(googleEventId),
+        { method: "DELETE", headers: { Authorization: "Bearer " + token } },
+      );
+      if (!del.ok && del.status !== 404 && del.status !== 410) return json({ error: "Google could not delete the event" }, 502);
+      await hideGoogleCopy(admin, member.household_id, googleEventId);
+      await invalidateFeedCache(admin, member.household_id);
+      return json({ ok: true, deleted: true, google_event_id: googleEventId });
+    }
+
     let query = admin.from("hub_events").select("*").eq("household_id", member.household_id);
     if (body.event_id) query = query.eq("id", body.event_id);
     else query = query.in("sync_status", ["pending", "error"]);
     const { data: events } = await query;
     const results = [];
+    let wroteGoogle = false;
 
     for (const ev of events || []) {
       const { data: person } = await admin.from("members").select("display_name").eq("household_id", member.household_id).eq("color_key", ev.assignee).maybeSingle();
@@ -161,14 +192,16 @@ Deno.serve(async (req) => {
               { method: "DELETE", headers: { Authorization: "Bearer " + token } },
             );
             if (!del.ok && del.status !== 404 && del.status !== 410) throw new Error("Google could not delete the event");
+            await hideGoogleCopy(admin, member.household_id, ev.google_event_id);
           }
           await admin.from("hub_events").delete().eq("id", ev.id);
-          results.push({ id: ev.id, ok: true, deleted: true });
+          wroteGoogle = true;
+          results.push({ id: ev.id, ok: true, deleted: true, google_event_id: ev.google_event_id || null });
           continue;
         }
 
         const googleBody = payload(ev, personName);
-        let googleId = ev.google_event_id;
+        let googleId = ev.google_event_id as string | null;
         const endpoint = "https://www.googleapis.com/calendar/v3/calendars/" + encodeURIComponent(calendarId) + "/events";
         const res = await fetch(googleId ? endpoint + "/" + encodeURIComponent(googleId) : endpoint, {
           method: googleId ? "PATCH" : "POST",
@@ -177,7 +210,10 @@ Deno.serve(async (req) => {
         });
         const saved = await res.json();
         if (!res.ok) throw new Error(saved.error?.message || "Google write failed");
-        googleId = saved.id;
+        if (googleId && saved.id && saved.id !== googleId) {
+          throw new Error("Google returned a different event id. The original event was left unchanged.");
+        }
+        googleId = saved.id || googleId;
         await admin.from("hub_events").update({
           google_event_id: googleId,
           google_calendar_id: calendarId,
@@ -185,6 +221,7 @@ Deno.serve(async (req) => {
           sync_error: null,
           updated_at: new Date().toISOString(),
         }).eq("id", ev.id);
+        wroteGoogle = true;
         results.push({ id: ev.id, ok: true, google_event_id: googleId });
       } catch (err) {
         const message = err instanceof Error ? err.message : "Google write failed";
@@ -197,6 +234,8 @@ Deno.serve(async (req) => {
       await admin.from("hub_events").delete().eq("id", body.delete_id).eq("household_id", member.household_id);
       results.push({ id: body.delete_id, ok: true, deleted: true });
     }
+
+    if (wroteGoogle) await invalidateFeedCache(admin, member.household_id);
 
     return json({ results });
   } catch (err) {
