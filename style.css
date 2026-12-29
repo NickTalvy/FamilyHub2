@@ -275,6 +275,13 @@ body.night .week .allday.today,body.night .week .col.today{background:rgba(238,1
 .daychips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;}
 .daypanel h3{margin:0;font-size:22px;}
 .dayrow{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line);}
+.dayrow.compact span + span{display:none;}
+.dayrow.compact b{font-size:15px;}
+.dayrow.focus{background:var(--inset);border-radius:14px;padding:12px;margin:6px 0;border-top-color:transparent;}
+.daypanel.editing{display:flex;flex-direction:column;}
+.dayform{padding-bottom:12px;}
+.dayform h3{margin:0 0 8px;}
+.dayform textarea{min-height:80px;}
 .dayrow .dot{margin-top:6px;background:var(--c);}
 .dayrow .tx{flex:1;min-width:0;text-align:left;background:transparent;padding:0;}
 .dayrow b{display:block;font-size:16px;text-align:left;}
@@ -283,6 +290,7 @@ body.night .week .allday.today,body.night .week .col.today{background:rgba(238,1
 .dayrow .acts button{height:36px;padding:0 10px;border-radius:10px;background:var(--inset);font-weight:800;}
 @media (max-width: 900px) {
   .daypanel{top:auto;bottom:0;width:100%;height:min(78vh,640px);border-radius:22px 22px 0 0;}
+  .daypanel.editing{height:min(88vh,760px);}
 }
 .hl{position:absolute;left:0;right:0;border-top:1px solid var(--line);}
 .ev{position:absolute;z-index:1;border-radius:10px;padding:5px 8px;background:var(--cs);color:var(--ci);border-left:4px solid var(--c);overflow:hidden;font-size:13.5px;line-height:1.2;box-shadow:inset 0 0 0 1px rgba(255,255,255,.5);}
