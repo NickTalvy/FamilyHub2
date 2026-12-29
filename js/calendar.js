@@ -94,7 +94,7 @@
       clusterEnd = Math.max(clusterEnd, ev.e);
     });
     if (current.length) clusters.push(current);
-    clusters.forEach(function (cluster) {
+    clusters.forEach(function (cluster, clusterIndex) {
       var columns = [];
       cluster.forEach(function (ev) {
         var placed = false;
@@ -114,7 +114,7 @@
       });
       cluster.forEach(function (ev) {
         ev.cols = columns.length;
-        ev.cluster = clusters.length;
+        ev.cluster = clusterIndex;
         ev.clusterStart = Math.min.apply(null, cluster.map(function (item) { return item.s; }));
         ev.clusterEnd = Math.max.apply(null, cluster.map(function (item) { return item.e; }));
       });
@@ -126,7 +126,7 @@
     (root || document).querySelectorAll(".week .col").forEach(function (col) {
       var width = col.clientWidth || 0;
       var split = col.getAttribute("data-split") === "1";
-      var usable = split ? Math.max(44, width - 52) : width;
+      var usable = split ? Math.max(44, width - 60) : width;
       var maxCols = Math.max(1, Math.floor((usable - 6) / 44));
       var groups = {};
       col.querySelectorAll(".ev[data-cluster]:not([data-long])").forEach(function (el) {
@@ -139,7 +139,7 @@
         el.classList.remove("overflow");
         if (split) {
           el.style.left = "3px";
-          el.style.width = "44px";
+          el.style.width = "52px";
           el.style.right = "auto";
         }
       });
@@ -150,7 +150,7 @@
         if (cols <= maxCols) {
           nodes.forEach(function (el) {
             var column = parseInt(el.getAttribute("data-col"), 10) || 0;
-            var inset = split ? 52 : 3;
+            var inset = split ? 60 : 3;
             if (cols === 1 && !split) {
               el.style.left = "4px";
               el.style.right = "4px";
@@ -169,12 +169,12 @@
         dots.className = "slotdots";
         dots.setAttribute("data-daypanel", col.getAttribute("data-day") || "");
         dots.setAttribute("data-hourpanel", nodes[0].getAttribute("data-hour") || "");
-        dots.innerHTML = nodes.slice(0, 4).map(function (el) {
+        dots.innerHTML = "<b>+" + nodes.length + "</b>" + nodes.slice(0, 3).map(function (el) {
           return '<i class="' + (el.className.match(/\b(nick|sarah|charlotte|collin|family)\b/) || ["family"])[0] + '"></i>';
-        }).join("") + "<b>+" + nodes.length + "</b>";
-        var slotTop = Math.min.apply(null, nodes.map(function (el) { return parseFloat(el.style.top) || 0; }));
-        dots.style.top = (isFinite(slotTop) ? slotTop : 0) + "%";
-        dots.style.left = split ? "52px" : "4px";
+        }).join("");
+        var slotTop = Math.min.apply(null, nodes.map(function (el) { return parseFloat(el.getAttribute("data-top")) || 0; }));
+        dots.style.top = "calc(" + (isFinite(slotTop) ? slotTop : 0) + "% + 2px)";
+        dots.style.left = split ? "60px" : "4px";
         dots.style.right = "4px";
         col.appendChild(dots);
       });
@@ -243,11 +243,11 @@
         var cols = e.cols || 1;
         var col = e.col || 0;
         var place = long && split
-          ? "left:3px;width:44px;right:auto;"
+          ? "left:3px;width:52px;right:auto;"
           : cols === 1 && !split
             ? "left:4px;right:4px;"
-            : "left:calc(" + (split ? 52 : 3) + "px + " + col + " * ((100% - " + (split ? 55 : 6) + "px) / " + cols + "));width:calc(((100% - " + (split ? 55 : 6) + "px) / " + cols + ") - 3px);right:auto;";
-        wk += '<div class="ev ' + p.cls + (e.e - e.s < 0.8 ? " xs" : "") + (cols > 1 ? " split cols" + Math.min(cols, 4) : "") + '"' + eventAttr(e, opts.canEdit) + (long ? ' data-long="1"' : "") + ' data-eventid="' + opts.esc(e.id || "") + '" data-cluster="' + (e.cluster || 0) + '" data-col="' + col + '" data-cols="' + cols + '" data-span="' + (e.e - e.s).toFixed(2) + '" data-hour="' + Math.floor(e.s) + '" title="' + opts.esc(e.title) + '" style="top:calc(' + top + '% + 2px);height:calc(' + Math.max(ht, 4) + '% - 4px);' + place + '"><b>' + opts.esc(e.title) + (e.sync_status === "error" || e.sync_status === "pending" ? " · not synced" : "") + "</b>" + (e.e - e.s < 0.8 || cols > 2 ? "" : "<span>" + fmtT(e.s) + " – " + fmtT(e.e) + "</span>") + "</div>";
+            : "left:calc(" + (split ? 60 : 3) + "px + " + col + " * ((100% - " + (split ? 63 : 6) + "px) / " + cols + "));width:calc(((100% - " + (split ? 63 : 6) + "px) / " + cols + ") - 3px);right:auto;";
+        wk += '<div class="ev ' + p.cls + (e.e - e.s < 0.8 ? " xs" : "") + (cols > 1 ? " split cols" + Math.min(cols, 4) : "") + '"' + eventAttr(e, opts.canEdit) + (long ? ' data-long="1"' : "") + ' data-eventid="' + opts.esc(e.id || "") + '" data-cluster="' + (e.cluster || 0) + '" data-col="' + col + '" data-cols="' + cols + '" data-span="' + (e.e - e.s).toFixed(2) + '" data-hour="' + Math.floor(e.s) + '" data-top="' + top.toFixed(2) + '" title="' + opts.esc(e.title) + '" style="top:calc(' + top + '% + 2px);height:calc(' + Math.max(ht, 4) + '% - 4px);' + place + '"><b>' + opts.esc(e.title) + (e.sync_status === "error" || e.sync_status === "pending" ? " · not synced" : "") + "</b>" + (e.e - e.s < 0.8 || cols > 2 ? "" : "<span>" + fmtT(e.s) + " – " + fmtT(e.e) + "</span>") + "</div>";
       }
       if (split) longs.forEach(function (e) { paintEvent(e, true); });
       timed.forEach(function (e) { paintEvent(e, false); });

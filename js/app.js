@@ -1617,8 +1617,13 @@
     if (!panel || !back || !box) return;
     var rows = dayPanelEvents(panel.date, panel.hour);
     var canEdit = demo || isParent();
+    var chips = filterKeys().map(function (key) {
+      var p = personByKey(key);
+      return '<button class="chip ' + p.cls + (state.filters[key] !== false ? " on" : " off") + '" data-filter="' + key + '"><span class="dot"></span>' + esc(p.name) + "</button>";
+    }).join("");
     box.innerHTML =
       '<div class="dhead"><h3>' + esc(dayPanelTitle(panel.date, panel.hour)) + '</h3><button class="btn" data-closeday="1" aria-label="Close">✕</button></div>' +
+      '<div class="chips daychips">' + chips + "</div>" +
       (panel.hour != null && panel.hour !== "" ? '<button class="btn" data-wholeday="' + esc(panel.date) + '">See whole day</button>' : "") +
       (rows.length
         ? rows.map(function (e) {

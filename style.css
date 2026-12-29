@@ -266,17 +266,18 @@ body.night .week .allday.today,body.night .week .col.today{background:rgba(238,1
 .ev.overflow{display:none;}
 .slotdots{position:absolute;z-index:2;height:28px;border-radius:10px;background:var(--card);box-shadow:var(--shadow);display:flex;align-items:center;gap:4px;padding:0 6px;overflow:hidden;}
 .slotdots i{width:10px;height:10px;border-radius:50%;background:var(--c);display:block;flex:0 0 auto;}
-.slotdots b{font-size:12px;font-weight:900;color:var(--ink);}
+.slotdots b{font-size:12px;font-weight:900;color:var(--ink);flex:0 0 auto;}
 .hubtoggle{width:100%;text-align:left;font-weight:800;font-size:16px;padding:4px 0;}
 .dayback{position:fixed;inset:0;background:rgba(40,30,20,.28);display:none;z-index:60;}
 .dayback.on{display:block;}
 .daypanel{position:absolute;top:0;right:0;width:min(420px,100%);height:100%;background:var(--card);box-shadow:var(--shadow-lg);padding:18px 18px 24px;overflow:auto;}
 .daypanel .dhead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;}
+.daychips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;}
 .daypanel h3{margin:0;font-size:22px;}
 .dayrow{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line);}
 .dayrow .dot{margin-top:6px;background:var(--c);}
-.dayrow .tx{flex:1;min-width:0;}
-.dayrow b{display:block;font-size:16px;}
+.dayrow .tx{flex:1;min-width:0;text-align:left;background:transparent;padding:0;}
+.dayrow b{display:block;font-size:16px;text-align:left;}
 .dayrow span{display:block;font-size:13px;font-weight:700;color:var(--muted);}
 .dayrow .acts{display:flex;gap:6px;}
 .dayrow .acts button{height:36px;padding:0 10px;border-radius:10px;background:var(--inset);font-weight:800;}
