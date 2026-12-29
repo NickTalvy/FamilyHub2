@@ -348,6 +348,21 @@ The SQL copies the countdown already saved on the household. If a household has 
 
 ---
 
+## Hub delete must also remove the Google event
+
+1. Open **SQL Editor**.
+2. Run `supabase/migrations/010_pending_delete.sql`.
+3. Open **Edge Functions → family-events-sync**.
+4. Replace the code with the latest `supabase/functions/family-events-sync/index.ts` from `main` after this pull request is merged. Until then, paste the file from this pull request.
+5. Leave **Verify JWT** on.
+6. Deploy.
+7. Refresh Family Hub on the iPad and phones.
+8. Delete a test hub event and confirm it also disappears from the Google Family calendar.
+
+If Google is briefly unavailable, the hub keeps the event marked for deletion and retries the Google delete on the next sync.
+
+---
+
 ## If something looks wrong
 
 | What you see | What to try |
@@ -362,6 +377,7 @@ The SQL copies the countdown already saved on the household. If a household has 
 | Phone change does not appear on the iPad | Confirm both devices are signed in, and that `002_rls.sql` ran (that turns on live updates). |
 | A new hub event does not appear until refresh | Run `008_realtime_hub_events.sql` and redeploy `family-events-sync`. |
 | Today still shows only one countdown | Run `009_countdowns.sql`, then refresh. |
+| Hub delete leaves the event on Google Calendar | Run `010_pending_delete.sql` and redeploy `family-events-sync`. |
 
 ---
 
