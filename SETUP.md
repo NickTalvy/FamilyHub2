@@ -2,7 +2,7 @@
 
 This guide is written for someone who knows a little HTML and CSS, not for a professional developer. Take it one step at a time.
 
-**Do not merge this work into `main` until you are ready.** The family iPad is still using Family Hub v1 at [https://nicktalvy.github.io/FamilyHub2/](https://nicktalvy.github.io/FamilyHub2/). v1 lives on the `main` branch. v2 lives on this pull request branch until you approve it.
+**Phase 1 is already live on `main`.** Phase 2 (the custom calendar) lives on this pull request until you approve it. Do not merge Phase 2 until you have run the new SQL and deployed the calendar function.
 
 ---
 
@@ -189,8 +189,60 @@ After install, a change made on a phone should show up on the iPad within a few 
 
 - **Family photo:** Settings → choose a picture. It is stored in Supabase, not in the browser.
 - **Night mode** and the **screensaver** are the moon and picture buttons at the bottom of the left bar (or the bottom bar on a phone). The screensaver also starts after a few idle minutes. Tap to wake.
-- **Calendar** in Phase 1 is the same Google Calendar embed as v1. A custom calendar comes in Phase 2.
+- **Calendar** is the family’s own week and month view. It reads Google Calendar and cannot change it.
 - **Garden** is left out of the menu until Phase 3.
+
+---
+
+## Phase 2 — custom family calendar
+
+Phase 2 replaces the old Google Calendar box with a week and month view in Family Hub’s own style. The hub can read calendars. It cannot add or edit events.
+
+The secret iCal addresses stay in Supabase. Kids never see them. A small Edge Function fetches the calendars, because a browser is not allowed to download those Google links directly.
+
+### P2a. Run the new SQL
+
+1. Open the Family Hub project in Supabase.
+2. Open **SQL Editor** → **New query**.
+3. Open `supabase/migrations/005_calendar_feeds.sql` from this pull request.
+4. Copy everything, paste, **Run**.
+
+### P2b. Deploy the calendar function (no CLI)
+
+1. In Supabase, open **Edge Functions**.
+2. Click **Deploy a new function** and choose the editor / “via editor” option.
+3. Name the function exactly: `family-calendar`
+4. Delete the sample code.
+5. Open `supabase/functions/family-calendar/index.ts` from this pull request, copy **all** of it, and paste it into the editor.
+6. Deploy.
+7. Leave JWT verification **on**. The hub only calls this function after a family member is signed in.
+
+Supabase automatically gives the function the service role key. You do not paste that key anywhere.
+
+### P2c. Find a Google secret iCal address
+
+Do this on a computer, not the iPad.
+
+1. Open [https://calendar.google.com](https://calendar.google.com) and sign in.
+2. On the left, hover the calendar name (Nick, Sarah, or Family).
+3. Click the three dots → **Settings and sharing**.
+4. Scroll to **Integrate calendar**.
+5. Copy **Secret address in iCal format**. It looks like a long `https://calendar.google.com/calendar/ical/.../basic.ics` link.
+6. Treat that link like a password. Anyone who has it can read that calendar.
+
+Repeat for Nick’s calendar, Sarah’s calendar, and the shared Family calendar.
+
+### P2d. Paste the addresses into Family Hub
+
+1. Open Family Hub and sign in as Nick or Sarah.
+2. Open **Settings**.
+3. Under **Google calendars**, set the label, pick Nick / Sarah / Family (or another person), and paste the secret address.
+4. Tap **Save calendars**.
+5. Open the **Calendar** tab. You should see the week view. Use **Month** to switch.
+
+If one feed fails, the Calendar tab shows a short message and still draws the other calendars.
+
+The hub refreshes calendars about every 12 minutes, and again when you come back to the app.
 
 ---
 
@@ -203,17 +255,17 @@ After install, a change made on a phone should show up on the iPad within a few 
 | “This login is not linked to the family yet” | Re-run the seed SQL after the parent users exist, with the real parent emails edited in the SQL editor. |
 | Star balance Save fails | Run `004_star_adjust.sql` once in the SQL editor. |
 | Approvals fail on the iPad | Set the parent PIN in Settings. |
-| iPad still shows the old dark v1 | Pages is still serving `main` with v1, which is expected until you merge. |
+| Calendar is empty after Phase 2 | Run `005_calendar_feeds.sql`, deploy `family-calendar`, then paste the secret iCal addresses in Settings. |
+| Calendar says it could not refresh | Check the function name is `family-calendar`, and that the pasted link is the secret iCal address. |
 | Phone change does not appear on the iPad | Confirm both devices are signed in, and that `002_rls.sql` ran (that turns on live updates). |
 
 ---
 
 ## What Nick still needs to do
 
-1. Review this pull request. Do not merge until you are happy.
-2. In the SQL editor, run `004_star_adjust.sql` once.
-3. In Authentication → URL configuration, add `http://localhost:8000` for the computer test, and keep the GitHub Pages URL for later.
-4. Open `http://localhost:8000` on a computer, sign in as Nick or Sarah, set the parent PIN, and set each kid’s star balance from v1.
-5. Upload a family photo and enter this month’s Rideout menu.
-6. When you approve, merge to `main` so GitHub Pages updates the iPad.
-7. Re-install the Home Screen app on the iPad, iPhone, and Android if the old icon is still v1.
+1. Review this Phase 2 pull request. Do not merge until you are happy.
+2. Run `005_calendar_feeds.sql` in the SQL editor.
+3. Deploy the `family-calendar` Edge Function from the dashboard editor.
+4. Copy the three Google secret iCal addresses on a computer.
+5. After merge, sign in as a parent, paste those addresses in Settings, and confirm the Calendar tab.
+6. Refresh the iPad and phones so they pick up the new calendar screen.

@@ -1,9 +1,10 @@
 /* Family Hub v2 · app shell cache for iPadOS Safari and Android Chrome */
-var CACHE = "familyhub-v2-phase1c";
+var CACHE = "familyhub-v2-phase2";
 var SHELL = [
   "./",
   "./index.html",
   "./style.css",
+  "./js/calendar.js",
   "./js/app.js",
   "./js/config.js",
   "./manifest.webmanifest",
