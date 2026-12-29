@@ -1610,11 +1610,66 @@
     });
   }
 
-  function renderDayPanel() {
+  function hubEventDate(hub) {
+    if (!hub) return ymd();
+    if (hub.all_day && hub.start_date) return hub.start_date;
+    if (hub.starts_at) return ymd(new Date(hub.starts_at));
+    return hub.start_date || ymd();
+  }
+
+  function localInputValue(d) {
+    var p = nyParts(d);
+    var date = ymd(d);
+    var hh = String(parseInt(new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", hour12: false }).format(d), 10)).padStart(2, "0");
+    return date + "T" + hh + ":" + p.minute;
+  }
+
+  function hubEventFormHtml(ev) {
+    ev = ev || {};
+    var startLocal = ev.starts_at ? new Date(ev.starts_at) : new Date();
+    var endLocal = ev.ends_at ? new Date(ev.ends_at) : new Date(startLocal.getTime() + 3600000);
+    state.editingHubId = ev.id || "";
+    return (
+      '<div class="dayform">' +
+        "<h3>" + (ev.id ? "Edit event" : "New event") + "</h3>" +
+        '<input type="hidden" id="evId" value="' + esc(ev.id || "") + '">' +
+        '<label class="field"><span>Title</span><input id="evTitle" value="' + esc(ev.title || "") + '"></label>' +
+        '<label class="field"><span>Who</span><select id="evWho">' +
+        filterKeys().map(function (k) {
+          return '<option value="' + k + '"' + ((ev.assignee || "family") === k ? " selected" : "") + ">" + esc(personByKey(k).name) + "</option>";
+        }).join("") +
+        "</select></label>" +
+        '<label class="field"><span>All day</span><select id="evAllDay"><option value="0"' + (!ev.all_day ? " selected" : "") + ">No</option><option value=\"1\"" + (ev.all_day ? " selected" : "") + ">Yes</option></select></label>" +
+        '<label class="field"><span>Starts</span><input id="evStart" type="datetime-local" value="' + esc(localInputValue(startLocal)) + '"></label>' +
+        '<label class="field"><span>Ends</span><input id="evEnd" type="datetime-local" value="' + esc(localInputValue(endLocal)) + '"></label>' +
+        '<label class="field"><span>Repeat</span><select id="evRepeat"><option value="">Does not repeat</option><option value="weekly"' + (ev.repeat_rule === "weekly" ? " selected" : "") + ">Weekly</option><option value=\"monthly\"" + (ev.repeat_rule === "monthly" ? " selected" : "") + ">Monthly</option><option value=\"yearly\"" + (ev.repeat_rule === "yearly" ? " selected" : "") + ">Yearly</option></select></label>" +
+        '<label class="field"><span>Notes</span><textarea id="evNotes">' + esc(ev.notes || "") + "</textarea></label>" +
+        (ev.sync_status === "error" ? '<p class="muted">Not synced to Google yet.</p><button class="btn" data-retryevent="' + ev.id + '">Retry Google sync</button>' : "") +
+        '<div class="mbtns"><button data-cancelform="1">Cancel</button>' +
+        (ev.id ? '<button data-delevent="' + ev.id + '">Delete</button>' : "") +
+        '<button class="go" data-saveevent="' + (ev.id || "") + '">Save</button></div>' +
+      "</div>"
+    );
+  }
+
+  function renderDayPanel(force) {
     var panel = state.dayPanel;
     var back = document.getElementById("dayBack");
     var box = document.getElementById("dayPanel");
     if (!panel || !back || !box) return;
+    if (!force && (panel.mode === "edit" || panel.mode === "add") && document.getElementById("evTitle")) {
+      back.classList.add("on");
+      return;
+    }
+    if (panel.mode === "edit" || panel.mode === "add") {
+      box.innerHTML =
+        '<div class="dhead"><button class="btn" data-cancelform="1">Back</button><button class="btn" data-closeday="1" aria-label="Close">✕</button></div>' +
+        hubEventFormHtml(panel.draft || {});
+      box.classList.add("editing");
+      back.classList.add("on");
+      return;
+    }
+    box.classList.remove("editing");
     var rows = dayPanelEvents(panel.date, panel.hour);
     var canEdit = demo || isParent();
     var chips = filterKeys().map(function (key) {
@@ -1630,26 +1685,73 @@
           var p = personByKey(e.person_key);
           var when = e.all_day ? "All day" : fmtTime(new Date(e.start)) + " – " + fmtTime(new Date(e.end));
           var hub = !!e.hub_id;
+          var focused = !!(panel.focusId && (e.id === panel.focusId || e.hub_id === panel.focusId));
           var attr = hub ? ' data-hubevent="' + esc(e.hub_id) + '"' : ' data-feedevent="' + esc(e.id) + '"';
           return (
-            '<div class="dayrow ' + p.cls + '"><span class="dot"></span><button class="tx"' + attr + ">" +
+            '<div class="dayrow ' + p.cls + (focused ? " focus" : " compact") + '" data-focus="' + esc(e.id) + '"><span class="dot"></span><button class="tx"' + attr + ">" +
             "<b>" + esc(e.title) + "</b><span>" + esc(when) + " · " + esc(p.name) + "</span>" +
-            (e.notes ? "<span>" + esc(e.notes) + "</span>" : "") +
-            (hub ? "" : "<span>From Google</span>") +
+            (focused && e.location ? "<span>" + esc(e.location) + "</span>" : "") +
+            (focused && (e.notes || e.description) ? "<span>" + esc(e.notes || e.description) + "</span>" : "") +
+            (focused && !hub ? "<span>From Google</span>" : "") +
             "</button>" +
-            (hub && canEdit
-              ? '<div class="acts"><button data-hubevent="' + esc(e.hub_id) + '">Edit</button><button data-delevent="' + esc(e.hub_id) + '">Delete</button></div>'
+            (focused && hub && canEdit
+              ? '<div class="acts"><button data-edithub="' + esc(e.hub_id) + '">Edit</button><button data-delevent="' + esc(e.hub_id) + '">Delete</button></div>'
               : "") +
             "</div>"
           );
         }).join("")
         : '<p class="muted" style="font-weight:700;margin-top:12px">No events in this view.</p>');
     back.classList.add("on");
+    var focusRow = box.querySelector(".dayrow.focus");
+    if (focusRow) focusRow.scrollIntoView({ block: "nearest" });
   }
 
-  function openDayPanel(iso, hour) {
-    state.dayPanel = { date: iso, hour: hour == null || hour === "" ? null : Number(hour) };
-    renderDayPanel();
+  function openDayPanel(iso, hour, focusId) {
+    state.dayPanel = {
+      date: iso,
+      hour: hour == null || hour === "" ? null : Number(hour),
+      focusId: focusId || null,
+      mode: "view",
+      draft: null
+    };
+    renderDayPanel(true);
+  }
+
+  function openEventInPanel(calEv) {
+    if (!calEv || !calEv.date) return;
+    openDayPanel(calEv.date, null, calEv.id);
+  }
+
+  function calendarEventFromTap(t) {
+    var dayHost = t.closest("[data-day], .mc");
+    var day = dayHost ? (dayHost.getAttribute("data-day") || dayHost.getAttribute("data-daypanel")) : "";
+    if (t.dataset.feedevent) {
+      return (state.calendarEvents || []).filter(function (e) { return e.id === t.dataset.feedevent; })[0] || null;
+    }
+    if (t.dataset.hubevent) {
+      var matches = (state.calendarEvents || []).filter(function (e) { return e.hub_id === t.dataset.hubevent; });
+      if (day) {
+        var sameDay = matches.filter(function (e) { return e.date === day; })[0];
+        if (sameDay) return sameDay;
+      }
+      if (matches[0]) return matches[0];
+      var hub = (store.hubEvents || []).filter(function (e) { return e.id === t.dataset.hubevent; })[0];
+      if (!hub) return null;
+      return { id: hub.id, hub_id: hub.id, date: hubEventDate(hub) };
+    }
+    return null;
+  }
+
+  function openHubForm(hub, mode) {
+    var date = hubEventDate(hub);
+    state.dayPanel = {
+      date: date,
+      hour: null,
+      focusId: hub && hub.id ? hub.id : null,
+      mode: mode || (hub && hub.id ? "edit" : "add"),
+      draft: hub
+    };
+    renderDayPanel(true);
   }
 
   function hourFromPoint(col, clientY) {
@@ -1665,10 +1767,9 @@
       openDayPanel(iso, hour);
       return;
     }
-    closeDayPanel();
     var hh = String(hour).padStart(2, "0");
     var endHour = Math.min(Number(hour) + 1, 21);
-    hubEventModal({
+    openHubForm({
       id: "",
       title: "",
       notes: "",
@@ -1680,7 +1781,7 @@
       starts_at: nyWall(iso, hh + ":00"),
       ends_at: nyWall(iso, String(endHour).padStart(2, "0") + ":00"),
       sync_status: "pending"
-    });
+    }, "add");
   }
 
   function countdownModal(cd) {
@@ -3074,7 +3175,19 @@
     }
     if (t.dataset.addevent) {
       if (!demo && !isParent()) { toast("Only a parent can add events"); return; }
-      hubEventModal(null);
+      openHubForm({
+        id: "",
+        title: "",
+        notes: "",
+        assignee: "family",
+        all_day: false,
+        repeat_rule: "",
+        start_date: ymd(),
+        end_date: ymd(),
+        starts_at: nyWall(ymd(), "16:00"),
+        ends_at: nyWall(ymd(), "17:00"),
+        sync_status: "pending"
+      }, "add");
       return;
     }
     if (t.dataset.daypanel && !t.dataset.hubevent && !t.dataset.feedevent) {
@@ -3090,47 +3203,16 @@
       else openAddAt(day, hour);
       return;
     }
-    if (t.dataset.hubevent) {
-      var hub = (store.hubEvents || []).filter(function (e) { return e.id === t.dataset.hubevent; })[0];
-      if (!hub) return;
-      if (demo || isParent()) hubEventModal(hub);
-      else eventDetailsModal(hub.title, hub.assignee, hub.all_day, hub.starts_at, hub.ends_at, hub.start_date, hub.notes);
-      return;
-    }
-    if (t.dataset.feedevent) {
-      var feedEv = (state.calendarEvents || []).filter(function (e) { return e.id === t.dataset.feedevent; })[0];
-      if (!feedEv) return;
-      var googleId = window.FamilyHubEvents.googleIdFromFeedEvent(feedEv);
-      var canRemove = demo || isParent();
-      openModal(
-        "<h3>" + esc(feedEv.title) + "</h3>" +
-          '<p class="muted">' + esc(personByKey(feedEv.person_key).name) + " · " +
-          (feedEv.all_day ? "All day" : esc(fmtTime(new Date(feedEv.start)) + " – " + fmtTime(new Date(feedEv.end)))) +
-          "</p>" +
-          '<p class="muted">This event came from Google Calendar.</p>' +
-          '<div class="mbtns"><button data-close="1">Close</button>' +
-          (canRemove ? '<button class="go" data-delfeedevent="' + esc(googleId) + '">Delete from Google</button>' : "") +
-          "</div>"
-      );
-      return;
-    }
-    if (t.dataset.delfeedevent) {
-      var dropId = t.dataset.delfeedevent;
-      rememberHiddenGoogleId(dropId);
-      rebuildCalendar();
-      var dropJob = demo
-        ? Promise.resolve()
-        : sb.functions.invoke("family-events-sync", { body: { action: "delete-google", google_event_id: dropId, google_calendar_id: (store.googleStatus && store.googleStatus.calendar_id) || null } }).then(function (res) {
-            if (res.error) throw res.error;
-            if (res.data && res.data.error) throw new Error(res.data.error);
-          });
-      dropJob.then(function () {
-        closeModal();
-        toast("Removed from Google");
-        return loadCalendar(true).then(function () { paintCalendarScreens(); });
-      }).catch(function (e) {
-        toast(e.message || "Could not delete the Google event");
-      });
+    if (t.dataset.hubevent || t.dataset.feedevent) {
+      var tapped = calendarEventFromTap(t);
+      if (!tapped) return;
+      if (state.dayPanel && dayPanelOpen() && t.closest("#dayPanel")) {
+        state.dayPanel.focusId = tapped.id;
+        state.dayPanel.mode = "view";
+        renderDayPanel(true);
+        return;
+      }
+      openEventInPanel(tapped);
       return;
     }
     if (t.dataset.saveevent !== undefined) {
@@ -3139,6 +3221,10 @@
       var editing = !!payload.id;
       var saveJob;
       closeModal();
+      if (state.dayPanel) {
+        state.dayPanel.mode = "view";
+        state.dayPanel.draft = null;
+      }
       if (demo) {
         payload.sync_status = "synced";
         applyHubLocal(payload);
@@ -3171,6 +3257,13 @@
       }
       saveJob.then(function () {
         toast("Event saved");
+        if (state.dayPanel) {
+          var savedDate = payload.all_day ? payload.start_date : ymd(new Date(payload.starts_at));
+          state.dayPanel.date = savedDate;
+          state.dayPanel.hour = null;
+          state.dayPanel.mode = "view";
+          state.dayPanel.focusId = payload.id ? "hub:" + payload.id + ":" + savedDate : state.dayPanel.focusId;
+        }
         return refresh().then(function () {
           return loadCalendar(true);
         }).then(function () {
@@ -3186,6 +3279,11 @@
       var delId = t.dataset.delevent;
       var delEv = (store.hubEvents || []).filter(function (e) { return e.id === delId; })[0] || {};
       closeModal();
+      if (state.dayPanel) {
+        state.dayPanel.mode = "view";
+        state.dayPanel.focusId = null;
+        state.dayPanel.draft = null;
+      }
       removeHubLocal(delId);
       var delJob = demo ? Promise.resolve() : syncHubEvent(delId, true, false, delEv.google_event_id, delEv.google_calendar_id);
       delJob.then(function () {
@@ -3274,7 +3372,20 @@
       return;
     }
     if (t.dataset.wholeday) {
-      openDayPanel(t.dataset.wholeday, null);
+      openDayPanel(t.dataset.wholeday, null, state.dayPanel && state.dayPanel.focusId);
+      return;
+    }
+    if (t.dataset.cancelform) {
+      if (state.dayPanel) {
+        state.dayPanel.mode = "view";
+        state.dayPanel.draft = null;
+        renderDayPanel(true);
+      }
+      return;
+    }
+    if (t.dataset.edithub) {
+      var editHub = (store.hubEvents || []).filter(function (e) { return e.id === t.dataset.edithub; })[0];
+      if (editHub && (demo || isParent())) openHubForm(editHub, "edit");
       return;
     }
     if (t.dataset.addfeed) {

@@ -51,6 +51,8 @@
     }
     add(0, "07:30", "08:15", "School drop-off", "sarah");
     add(0, "08:30", "17:00", "Work", "nick");
+    rows[rows.length - 1].location = "Office";
+    rows[rows.length - 1].description = "Bring the laptop";
     add(0, "15:05", "15:45", "School pickup", "sarah");
     add(0, "16:30", "17:30", "Collin · Karate", "collin");
     add(0, "17:30", "18:15", "Charlotte · Piano", "charlotte");

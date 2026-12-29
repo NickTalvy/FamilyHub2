@@ -328,7 +328,7 @@ After the hub-event refresh fix is merged:
 5. Deploy.
 6. Refresh Family Hub on the iPad and phones.
 
-If a leftover duplicate is still on the calendar, a parent can open **Calendar**, tap the Google copy, and choose **Delete from Google**. Hub events are also listed under the calendar so a duplicate hub event can be opened and deleted.
+Google feed events are read-only on the hub. Hub events can be edited or deleted from the day panel, or from **Settings → Manage hub events**.
 
 ---
 
