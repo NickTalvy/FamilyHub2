@@ -1,5 +1,5 @@
 /* Family Hub v2 · app shell cache for iPadOS Safari and Android Chrome */
-var CACHE = "familyhub-v2-hub-event-refresh";
+var CACHE = "familyhub-v2-countdowns";
 var SHELL = [
   "./",
   "./index.html",

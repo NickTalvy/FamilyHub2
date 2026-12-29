@@ -351,6 +351,10 @@
         }
       ],
       googleTombstones: [],
+      countdowns: [
+        { id: "cd-nye", title: "New Year's 2027", target_date: "2027-01-01", target_time: "00:00", emoji: "🎆" },
+        { id: "cd-birthday", title: "Collin's 9th birthday", target_date: "2027-01-30", target_time: null, emoji: "🎂" }
+      ],
       googleStatus: { connected: false, calendar_summary: "Family" }
     };
   }
@@ -634,6 +638,22 @@
       if (patch.chores) store.chores = patch.chores;
       if (patch.prizes) store.prizes = patch.prizes;
       if (patch.pin) store.household.pin = patch.pin;
+      if (patch.countdown) {
+        store.countdowns = store.countdowns || [];
+        if (patch.countdown.id) {
+          store.countdowns = store.countdowns.map(function (c) {
+            return c.id === patch.countdown.id ? Object.assign({}, c, patch.countdown) : c;
+          });
+        } else {
+          patch.countdown.id = uid();
+          store.countdowns.push(patch.countdown);
+        }
+      }
+      if (patch.deleteCountdown) {
+        store.countdowns = (store.countdowns || []).filter(function (c) {
+          return c.id !== patch.deleteCountdown;
+        });
+      }
       return Promise.resolve();
     },
     checkPin: function (pin) {
@@ -718,6 +738,7 @@
             calendarFeeds: [],
             hubEvents: [],
             googleTombstones: [],
+            countdowns: [],
             googleStatus: { connected: false }
           };
           var afterFeeds = sb.from("hub_events").select("*").eq("household_id", hid).then(function (hubRes) {
@@ -725,6 +746,19 @@
           }).then(function () {
             return sb.from("hub_google_tombstones").select("google_event_id,hidden_until").eq("household_id", hid).then(function (tombRes) {
               if (!tombRes.error) store.googleTombstones = tombRes.data || [];
+            });
+          }).then(function () {
+            return sb.from("countdowns").select("*").eq("household_id", hid).order("target_date").then(function (cdRes) {
+              if (!cdRes.error) store.countdowns = cdRes.data || [];
+              else if (store.household.countdown_date) {
+                store.countdowns = [{
+                  id: "legacy",
+                  title: store.household.countdown_title || "Countdown",
+                  target_date: store.household.countdown_date,
+                  target_time: null,
+                  emoji: store.household.countdown_emoji || "🎉"
+                }];
+              }
             });
           });
           if (meRes.data.role === "parent") {
@@ -848,6 +882,21 @@
         else jobs.push(sb.from("prizes").insert({ household_id: store.household.id, name: p.name, cost: p.cost, emoji: p.emoji, sort_order: p.sort_order }));
       });
       if (patch.pin) jobs.push(sb.rpc("set_parent_pin", { p_pin: patch.pin }));
+      if (patch.countdown) {
+        var cd = {
+          household_id: store.household.id,
+          title: patch.countdown.title,
+          target_date: patch.countdown.target_date,
+          target_time: patch.countdown.target_time || null,
+          emoji: patch.countdown.emoji || "🎉"
+        };
+        if (patch.countdown.id && String(patch.countdown.id).length > 20) {
+          jobs.push(sb.from("countdowns").update(cd).eq("id", patch.countdown.id));
+        } else {
+          jobs.push(sb.from("countdowns").insert(cd));
+        }
+      }
+      if (patch.deleteCountdown) jobs.push(sb.from("countdowns").delete().eq("id", patch.deleteCountdown));
       return Promise.all(jobs);
     },
     checkPin: function (pin) {
@@ -1185,11 +1234,7 @@
       var mins = Math.max(0, Math.round((new Date(next.due_at) - now) / 60000));
       cd = mins >= 60 ? "in " + Math.floor(mins / 60) + " hr " + (mins % 60) + " min" : "in " + mins + " min";
     }
-    var daysLeft = "";
-    if (store.household.countdown_date) {
-      var target = new Date(store.household.countdown_date + "T12:00:00");
-      daysLeft = Math.ceil((target - new Date(today + "T12:00:00")) / 86400000);
-    }
+    var upcoming = upcomingCountdowns();
 
     function kidMini(k) {
       var prize = prizeById(k.savings_prize_id);
@@ -1362,16 +1407,69 @@
           );
         })
         .join("") +
-      '<button class="more" data-go="chores">Review & approve</button></div></div>' +
-      '<div class="card countdown"><div class="big">' +
-      (daysLeft === "" ? "—" : daysLeft) +
-      "<small>days</small></div><div><b>" +
-      esc(store.household.countdown_title || "Countdown") +
-      " " +
-      esc(store.household.countdown_emoji || "") +
-      "</b><span>" +
-      (store.household.countdown_date ? longDate(store.household.countdown_date) : "") +
-      '</span></div><div class="emo">🎈</div></div></div>';
+      (pending.length
+        ? '<button class="more" data-go="chores">Review & approve</button>'
+        : '<div class="muted" style="font-weight:700;margin-top:8px">Nothing to approve</div>') +
+      "</div></div>" +
+      countdownCardsHtml(upcoming) +
+      "</div>";
+  }
+
+  function countdownInstant(c) {
+    var time = c.target_time ? String(c.target_time).slice(0, 5) : "";
+    if (time) return new Date(nyWall(c.target_date, time)).getTime();
+    return new Date(nyWall(c.target_date, "23:59")).getTime();
+  }
+
+  function upcomingCountdowns() {
+    var now = Date.now();
+    var today = ymd();
+    return (store.countdowns || [])
+      .filter(function (c) {
+        if (!c.target_date) return false;
+        if (c.target_time) return countdownInstant(c) >= now;
+        return c.target_date >= today;
+      })
+      .sort(function (a, b) {
+        return countdownInstant(a) - countdownInstant(b);
+      });
+  }
+
+  function countdownDays(c) {
+    var today = ymd();
+    if (c.target_time && c.target_date === today) {
+      var mins = Math.max(0, Math.round((countdownInstant(c) - Date.now()) / 60000));
+      if (mins < 60) return { n: mins, unit: "min" };
+      return { n: Math.ceil(mins / 60), unit: "hr" };
+    }
+    var days = Math.round((Date.parse(c.target_date + "T12:00:00Z") - Date.parse(today + "T12:00:00Z")) / 86400000);
+    return { n: Math.max(0, days), unit: days === 1 ? "day" : "days" };
+  }
+
+  function countdownCardsHtml(list) {
+    var shown = (list || []).slice(0, 3);
+    if (!shown.length) {
+      return '<div class="card countdown"><div><b>No upcoming countdowns</b><span>A parent can add one in Settings</span></div></div>';
+    }
+    return shown
+      .map(function (c) {
+        var left = countdownDays(c);
+        var when = longDate(c.target_date) + (c.target_time ? " · " + fmtTime(new Date(nyWall(c.target_date, String(c.target_time).slice(0, 5)))) : "");
+        return (
+          '<div class="card countdown"><div class="big">' +
+          left.n +
+          "<small>" +
+          left.unit +
+          "</small></div><div><b>" +
+          esc(c.title) +
+          "</b><span>" +
+          esc(when) +
+          '</span></div><div class="emo">' +
+          esc(c.emoji || "🎉") +
+          "</div></div>"
+        );
+      })
+      .join("");
   }
 
   function hubManageHtml() {
@@ -1413,6 +1511,25 @@
       icon: icon,
       canEdit: demo || isParent()
     }) + hubManageHtml();
+  }
+
+  function countdownModal(cd) {
+    cd = cd || { id: "", title: "", target_date: ymd(), target_time: "", emoji: "🎉" };
+    var emojis = ["🎆", "🥂", "🎉", "🎄", "🎂", "🎈", "🏖️", "✈️", "🎃", "🦃", "🐰", "❤️", "🏫", "⚽", "🎁", "⭐"];
+    openModal(
+      "<h3>" + (cd.id ? "Edit countdown" : "New countdown") + "</h3>" +
+        '<label class="field"><span>Name</span><input id="cdTitle" value="' + esc(cd.title || "") + '"></label>' +
+        '<label class="field"><span>Date</span><input id="cdDate" type="date" value="' + esc(cd.target_date || "") + '"></label>' +
+        '<label class="field"><span>Time (optional)</span><input id="cdTime" type="time" value="' + esc(cd.target_time ? String(cd.target_time).slice(0, 5) : "") + '"></label>' +
+        '<div class="field"><span>Emoji</span><div class="emojipick">' +
+        emojis.map(function (e) {
+          return '<button type="button" data-pickemoji="' + e + '">' + e + "</button>";
+        }).join("") +
+        '</div><input id="cdEmoji" value="' + esc(cd.emoji || "🎉") + '" placeholder="Or paste any emoji"></div>' +
+        '<div class="mbtns"><button data-close="1">Cancel</button>' +
+        '<button class="go" data-savecd="' + (cd.id || "") + '">Save</button></div>',
+      true
+    );
   }
 
   function hubEventModal(ev) {
@@ -1785,7 +1902,7 @@
       '<div class="side"><div class="card approvals"><div class="chead" style="margin-bottom:4px"><h2>Waiting for parent OK</h2><span class="pill" style="background:var(--warn-soft);color:var(--warn)">' +
       pending.length +
       "</span></div>" +
-      (appr || '<div class="muted" style="font-weight:700;margin-top:8px">Nothing waiting.</div>') +
+      (appr || '<div class="muted" style="font-weight:700;margin-top:8px">Nothing to approve</div>') +
       '<div class="apprnote">' +
       icon("phone") +
       "<span>Approve here with the parent PIN, or from your phone. Stars are only added after a parent says OK.</span></div></div>" +
@@ -2209,11 +2326,29 @@
       '<div class="card"><div class="chead"><h2>Family photo</h2></div><p class="muted" style="font-weight:700">Stored in the family backend, not in this browser.</p><input id="photoFile" type="file" accept="image/*"><div class="photo-card" style="margin-top:12px;height:160px">' +
       (store.photoUrl ? '<img src="' + esc(store.photoUrl) + '" alt="">' : '<div class="photo-ph">No photo yet</div>') +
       "</div></div>" +
-      '<div class="card"><div class="chead"><h2>Countdown</h2></div><label class="field"><span>Title</span><input id="cdTitle" value="' +
-      esc(store.household.countdown_title || "") +
-      '"></label><label class="field"><span>Date</span><input id="cdDate" type="date" value="' +
-      esc(store.household.countdown_date || "") +
-      '"></label><button class="btn primary" data-savecd="1">Save countdown</button></div>' +
+      '<div class="card"><div class="chead"><h2>Countdowns</h2><span class="sub">Soonest shows first on Today</span></div><div class="setlist">' +
+      ((store.countdowns || []).length
+        ? (store.countdowns || [])
+            .slice()
+            .sort(function (a, b) { return countdownInstant(a) - countdownInstant(b); })
+            .map(function (c) {
+              return (
+                '<div class="cdrow"><span class="cdemo">' +
+                esc(c.emoji || "🎉") +
+                "</span><div><b>" +
+                esc(c.title) +
+                "</b><span>" +
+                esc(longDate(c.target_date) + (c.target_time ? " · " + String(c.target_time).slice(0, 5) : "")) +
+                '</span></div><button class="btn" data-editcd="' +
+                c.id +
+                '">Edit</button><button class="btn" data-delcd="' +
+                c.id +
+                '">Delete</button></div>'
+              );
+            })
+            .join("")
+        : '<div class="muted" style="font-weight:700">No countdowns yet.</div>') +
+      '</div><div class="tools" style="margin-top:10px"><button class="btn primary" data-addcd="1">Add countdown</button></div></div>' +
       "</div>";
     restoreView(view);
   }
@@ -3003,18 +3138,52 @@
         });
       return;
     }
-    if (t.dataset.savecd) {
+    if (t.dataset.addcd) {
+      countdownModal(null);
+      return;
+    }
+    if (t.dataset.editcd) {
+      var editingCd = (store.countdowns || []).filter(function (c) { return c.id === t.dataset.editcd; })[0];
+      if (editingCd) countdownModal(editingCd);
+      return;
+    }
+    if (t.dataset.pickemoji) {
+      var emojiField = document.getElementById("cdEmoji");
+      if (emojiField) emojiField.value = t.dataset.pickemoji;
+      return;
+    }
+    if (t.dataset.savecd !== undefined) {
+      var cdTitle = document.getElementById("cdTitle").value.trim();
+      var cdDate = document.getElementById("cdDate").value;
+      var cdTime = document.getElementById("cdTime").value;
+      var cdEmoji = document.getElementById("cdEmoji").value.trim() || "🎉";
+      if (!cdTitle || !cdDate) { toast("Add a name and a date"); return; }
       api()
         .saveSettings({
-          household: {
-            countdown_title: document.getElementById("cdTitle").value,
-            countdown_date: document.getElementById("cdDate").value
+          countdown: {
+            id: t.dataset.savecd || "",
+            title: cdTitle,
+            target_date: cdDate,
+            target_time: cdTime || null,
+            emoji: cdEmoji
           }
         })
         .then(function () {
+          closeModal();
           toast("Countdown saved");
           return refresh();
-        });
+        })
+        .catch(function (e) { toast(e.message || "Could not save countdown"); });
+      return;
+    }
+    if (t.dataset.delcd) {
+      api()
+        .saveSettings({ deleteCountdown: t.dataset.delcd })
+        .then(function () {
+          toast("Countdown deleted");
+          return refresh();
+        })
+        .catch(function (e) { toast(e.message || "Could not delete countdown"); });
       return;
     }
     if (t.dataset.signout) {
@@ -3123,7 +3292,7 @@
       });
       if (!demo) {
         var channel = sb.channel("family-hub");
-        ["households", "members", "chores", "prizes", "chore_completions", "prize_redemptions", "star_events", "tasks", "school_menus", "dinners", "grocery_items"].forEach(function (table) {
+        ["households", "members", "chores", "prizes", "chore_completions", "prize_redemptions", "star_events", "tasks", "school_menus", "dinners", "grocery_items", "countdowns"].forEach(function (table) {
           channel = channel.on("postgres_changes", { event: "*", schema: "public", table: table }, function () {
             if (!focusedField()) refresh();
           });
