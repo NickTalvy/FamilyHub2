@@ -263,9 +263,8 @@ The hub refreshes calendars about every 12 minutes, and again when you come back
 
 ## What Nick still needs to do
 
-1. Review this Phase 2 pull request. Do not merge until you are happy.
-2. Run `005_calendar_feeds.sql` in the SQL editor.
-3. Deploy the `family-calendar` Edge Function from the dashboard editor.
-4. Copy the three Google secret iCal addresses on a computer.
-5. After merge, sign in as a parent, paste those addresses in Settings, and confirm the Calendar tab.
-6. Refresh the iPad and phones so they pick up the new calendar screen.
+1. Review this calendar CPU-limit pull request. Do not merge until you are happy.
+2. Run `006_calendar_cache.sql` in the SQL editor.
+3. Open the existing `family-calendar` Edge Function, replace its code with the new `index.ts`, and deploy.
+4. Refresh Family Hub and open the Calendar tab. The saved Google feeds should load.
+5. Refresh the iPad and phones.
