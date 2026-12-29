@@ -1871,7 +1871,7 @@
         })
         .join("") +
       '</div></div>' +
-      '<div class="card"><div class="chead"><h2>Prizes</h2></div><div class="setlist">'
+      '<div class="card"><div class="chead"><h2>Prizes</h2></div><div class="setlist">' +
       store.prizes
         .map(function (p) {
           return (
