@@ -4,6 +4,6 @@ Kitchen-counter family hub for the Talvy family. Phase 1 is a static site (plain
 
 **Start here:** [SETUP.md](SETUP.md)
 
-The v2 branch is already pointed at the family Supabase project. Kid logins are optional.
+The live site is pointed at the family Supabase project. Kid logins are optional. Phase 2 adds the custom calendar; see SETUP.md.
 
 v1 on `main` stays live until this work is approved and merged.

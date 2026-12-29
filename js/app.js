@@ -1,8 +1,6 @@
-/* Family Hub v2 · Phase 1
+/* Family Hub v2 · Phase 2
  * Plain JS, no build step. GitHub Pages can serve these files as-is.
- *
- * Calendar: Phase 1 keeps the v1 Google Calendar embed.
- * Phase 2 can swap CalendarSource to a custom iCal-fed view without touching other screens.
+ * Calendar events come from Google secret iCal feeds through a Supabase Edge Function.
  */
 (function () {
   "use strict";
@@ -11,8 +9,7 @@
   var LAT = 29.99;
   var LON = -81.68;
   var IDLE_MS = 3 * 60 * 1000;
-  var CALENDAR_EMBED =
-    "https://calendar.google.com/calendar/embed?height=600&wkst=1&ctz=America%2FNew_York&showPrint=0&showNav=0&showTabs=0&showCalendars=0&showTz=0&showTitle=0&src=bnRhbHZ5QGdtYWlsLmNvbQ&src=ZmFtaWx5MTI5MTM4MDk5MDIxMTE5NDA4OTNAZ3JvdXAuY2FsZW5kYXIuZ29vZ2xlLmNvbQ&src=c2FyYWhzdGVwaGVuczU2N0BnbWFpbC5jb20&color=%23039be5&color=%23ef6c00&color=%237986cb";
+  var CAL_REFRESH_MS = 12 * 60 * 1000;
 
   var P = {
     today: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
@@ -257,10 +254,6 @@
       { id: "t9", title: "Practice piano 20 min daily", assignee_id: "charlotte", due_at: nyWall(today, "17:30"), tag: "", done: false },
       { id: "t10", title: "Pack karate uniform for belt test", assignee_id: "collin", due_at: nyWall(addDays(today, 4), "17:00"), tag: "", done: false },
       { id: "t11", title: "Bring library books back", assignee_id: "collin", due_at: nyWall(addDays(today, 1), "08:00"), tag: "School", done: false },
-      { id: "t12", title: "School drop-off", assignee_id: "sarah", due_at: nyWall(today, "07:30"), tag: "School", done: false },
-      { id: "t13", title: "School pickup", assignee_id: "sarah", due_at: nyWall(today, "15:05"), tag: "School", done: false },
-      { id: "t14", title: "Karate class", assignee_id: "collin", due_at: nyWall(today, "16:30"), tag: "", done: false },
-      { id: "t15", title: "Piano lesson", assignee_id: "charlotte", due_at: nyWall(today, "17:30"), tag: "", done: false },
       { id: "t16", title: "Update lesson plan", assignee_id: "nick", due_at: nyWall(addDays(today, -1), "12:00"), tag: "", done: true, done_at: nyWall(addDays(today, -1), "12:00") }
     ];
     var menus = [];
@@ -337,7 +330,12 @@
       dinners: dinners,
       grocery: grocery,
       photoUrl: null,
-      me: members[1]
+      me: members[1],
+      calendarFeeds: [
+        { id: "feed-nick", label: "Nick", person_key: "nick", ics_url: "", sort_order: 1 },
+        { id: "feed-sarah", label: "Sarah", person_key: "sarah", ics_url: "", sort_order: 2 },
+        { id: "feed-family", label: "Family", person_key: "family", ics_url: "", sort_order: 3 }
+      ]
     };
   }
 
@@ -357,7 +355,15 @@
     pinBuf: "",
     pinAction: null,
     redeem: { prizeId: null, kidId: "charlotte" },
-    idleTimer: null
+    idleTimer: null,
+    calView: "week",
+    calWeek: startOfWeek(ymd()),
+    calMonth: ymd().slice(0, 7),
+    filters: { nick: true, sarah: true, charlotte: true, collin: true, family: true },
+    calendarEvents: [],
+    calendarFeedsStatus: [],
+    calendarError: null,
+    calendarLoadedAt: 0
   };
 
   function peopleMap() {
@@ -371,6 +377,21 @@
   }
   function person(id) {
     return peopleMap()[id] || peopleMap().family;
+  }
+  function personByKey(key) {
+    if (!key || key === "family") return { name: "Family", cls: "family", initial: "F" };
+    var m = (store.members || []).filter(function (x) {
+      return x.color_key === key || x.id === key;
+    })[0];
+    if (m) return { name: m.display_name, cls: m.color_key, initial: m.initial };
+    return { name: "Family", cls: "family", initial: "F" };
+  }
+  function filterKeys() {
+    var keys = ["nick", "sarah", "charlotte", "collin", "family"];
+    (store.members || []).forEach(function (m) {
+      if (keys.indexOf(m.color_key) < 0) keys.push(m.color_key);
+    });
+    return keys;
   }
   function avatar(id, size) {
     var o = person(id);
@@ -674,16 +695,24 @@
             dinners: parts[9].data,
             grocery: parts[10].data,
             me: meRes.data,
-            photoUrl: null
+            photoUrl: null,
+            calendarFeeds: []
           };
-          if (store.household.photo_path) {
+          var afterFeeds = Promise.resolve();
+          if (meRes.data.role === "parent") {
+            afterFeeds = sb.from("calendar_feeds").select("id,label,person_key,ics_url,sort_order,active").eq("household_id", hid).order("sort_order").then(function (feedRes) {
+              if (!feedRes.error) store.calendarFeeds = feedRes.data || [];
+            });
+          }
+          return afterFeeds.then(function () {
+            if (!store.household.photo_path) return;
             return sb.storage
               .from("family-photos")
               .createSignedUrl(store.household.photo_path, 60 * 60)
               .then(function (sig) {
                 if (sig.data) store.photoUrl = sig.data.signedUrl;
               });
-          }
+          });
         });
       });
     },
@@ -816,7 +845,42 @@
     return api()
       .load()
       .then(function () {
+        return loadCalendar(false);
+      })
+      .then(function () {
         renderAll();
+      });
+  }
+
+  function loadCalendar(force) {
+    if (demo) {
+      state.calendarEvents = window.FamilyCalendar.demoEvents({
+        ymd: ymd,
+        startOfWeek: startOfWeek,
+        addDays: addDays,
+        nyWall: nyWall
+      });
+      state.calendarFeedsStatus = [];
+      state.calendarError = null;
+      state.calendarLoadedAt = Date.now();
+      return Promise.resolve();
+    }
+    if (!force && state.calendarLoadedAt && Date.now() - state.calendarLoadedAt < CAL_REFRESH_MS) {
+      return Promise.resolve();
+    }
+    return sb.functions
+      .invoke("family-calendar", { body: {} })
+      .then(function (res) {
+        if (res.error) throw res.error;
+        var data = res.data || {};
+        if (data.error) throw new Error(data.error);
+        state.calendarEvents = data.events || [];
+        state.calendarFeedsStatus = data.feeds || [];
+        state.calendarError = null;
+        state.calendarLoadedAt = Date.now();
+      })
+      .catch(function () {
+        state.calendarError = "Could not refresh Google Calendar right now. The rest of Family Hub still works.";
       });
   }
 
@@ -927,6 +991,43 @@
         return new Date(a.due_at) - new Date(b.due_at);
       });
   }
+  function agendaItems(dayIso) {
+    var items = [];
+    (state.calendarEvents || []).forEach(function (e) {
+      if (e.date !== dayIso) return;
+      var who = personByKey(e.person_key);
+      items.push({
+        id: e.id,
+        title: e.title,
+        due_at: e.all_day ? null : e.start,
+        all_day: !!e.all_day,
+        whoKey: e.person_key,
+        whoName: who.name,
+        sub: e.all_day ? "All day" : who.name,
+        source: "calendar"
+      });
+    });
+    agendaTasks(dayIso).forEach(function (t) {
+      var whoId = t.assignee_id || "family";
+      items.push({
+        id: t.id,
+        title: t.title,
+        due_at: t.due_at,
+        all_day: false,
+        whoKey: (memberById(whoId) || {}).color_key || "family",
+        whoId: whoId,
+        whoName: person(whoId).name,
+        sub: t.tag || person(whoId).name,
+        source: "task"
+      });
+    });
+    items.sort(function (a, b) {
+      if (a.all_day && !b.all_day) return -1;
+      if (!a.all_day && b.all_day) return 1;
+      return new Date(a.due_at || 0) - new Date(b.due_at || 0);
+    });
+    return items;
+  }
   function menuFor(iso) {
     return (store.menus || []).filter(function (m) {
       return m.menu_date === iso;
@@ -937,13 +1038,13 @@
     var p = nyParts(now);
     var today = ymd();
     var tom = addDays(today, 1);
-    var agenda = agendaTasks(today);
-    var tomorrow = agendaTasks(tom);
+    var agenda = agendaItems(today);
+    var tomorrow = agendaItems(tom);
     var menu = menuFor(today);
     var menuTom = menuFor(tom);
     var pending = pendingApprovals();
     var next = agenda.filter(function (t) {
-      return new Date(t.due_at) >= now;
+      return t.due_at && new Date(t.due_at) >= now;
     })[0];
     var cd = "";
     if (next) {
@@ -984,31 +1085,32 @@
     var agendaHtml = agenda.length
       ? agenda
           .map(function (a) {
-            var whoId = a.assignee_id || "family";
-            var past = new Date(a.due_at) < now;
+            var cls = personByKey(a.whoKey).cls;
+            var past = a.due_at && new Date(a.due_at) < now;
             var isNow = next && next.id === a.id;
+            var whoId = a.whoId || ((store.members || []).filter(function (m) { return m.color_key === a.whoKey; })[0] || {}).id || "family";
             return (
               '<div class="aitem ' +
-              person(whoId).cls +
+              cls +
               (past ? " past" : "") +
               (isNow ? " now" : "") +
               '"><div class="tm">' +
-              fmtTime(new Date(a.due_at)) +
+              (a.all_day ? "All day" : fmtTime(new Date(a.due_at))) +
               '</div><div class="tt"><b>' +
               esc(a.title) +
               "</b><span>" +
-              esc(a.tag || person(whoId).name) +
+              esc(a.sub) +
               "</span></div>" +
               '<span class="who ' +
-              person(whoId).cls +
+              cls +
               '">' +
               avatar(whoId) +
-              esc(person(whoId).name) +
+              esc(a.whoName) +
               "</span></div>"
             );
           })
           .join("")
-      : '<div class="muted" style="font-weight:700;padding:12px">No timed tasks today. Add some on the Tasks tab.</div>';
+      : '<div class="muted" style="font-weight:700;padding:12px">Nothing on the calendar or task list for today.</div>';
 
     document.getElementById("today").innerHTML =
       '<div class="card hero"><div><div class="greet">' +
@@ -1046,7 +1148,8 @@
       "</b></div></div></div></div>" +
       '<div class="card agenda"><div class="chead"><h2>Today’s agenda</h2><span class="sub">' +
       agenda.length +
-      ' tasks</span></div><div class="alist">' +
+      ' items</span></div><div class="alist">' +
+      (state.calendarError ? '<div class="calert">' + esc(state.calendarError) + "</div>" : "") +
       agendaHtml +
       '</div><div class="tmrw"><div class="th"><b>Tomorrow</b><span>' +
       longDate(tom) +
@@ -1054,16 +1157,15 @@
       (tomorrow.length
         ? tomorrow
             .map(function (t) {
-              var whoId = t.assignee_id || "family";
               return (
                 '<div class="trow ' +
-                person(whoId).cls +
+                personByKey(t.whoKey).cls +
                 '"><span class="tm">' +
-                fmtTime(new Date(t.due_at)) +
+                (t.all_day ? "All day" : fmtTime(new Date(t.due_at))) +
                 '</span><span class="dot"></span><span class="nm">' +
                 esc(t.title) +
                 '</span><span class="wn">' +
-                esc(person(whoId).name) +
+                esc(t.whoName) +
                 "</span></div>"
               );
             })
@@ -1073,9 +1175,9 @@
       '<div class="rightcol"><div class="card upnext"><div class="ring"></div><div class="k">Up next</div><div class="cd">' +
       (next ? cd : "All clear") +
       '</div><div class="uev">' +
-      (next ? esc(next.title) : "No more timed tasks today") +
+      (next ? esc(next.title) : "Nothing else timed today") +
       '</div><div class="mt">' +
-      (next ? fmtTime(new Date(next.due_at)) + " · " + esc(person(next.assignee_id).name) : "Enjoy the rest of the day") +
+      (next ? fmtTime(new Date(next.due_at)) + " · " + esc(next.whoName) : "Enjoy the rest of the day") +
       "</div></div>" +
       '<div class="card school"><div class="chead" style="margin-bottom:10px"><h2>Rideout menu</h2><span class="sub">' +
       (menu ? "Today" : "Add on Meals") +
@@ -1138,22 +1240,24 @@
       '</span></div><div class="emo">🎈</div></div></div>';
   }
 
-  /* ---------- CALENDAR (Phase 1 embed; Phase 2 swaps this source) ---------- */
-  var CalendarSource = {
-    kind: "google-embed",
-    render: function () {
-      document.getElementById("calendar").innerHTML =
-        '<div class="pagehead"><div><h1>Calendar</h1><div class="when">Google Calendar · view only</div></div>' +
-        '<div class="tools"><span class="src">' +
-        icon("google") +
-        " Phase 2 will replace this embed with a custom week view</span></div></div>" +
-        '<div class="card cal-embed"><iframe title="Family Google Calendar" src="' +
-        CALENDAR_EMBED +
-        '"></iframe></div>';
-    }
-  };
   function renderCalendar() {
-    CalendarSource.render();
+    document.getElementById("calendar").innerHTML = window.FamilyCalendar.render({
+      state: state,
+      events: state.calendarEvents,
+      feedStatus: state.calendarFeedsStatus,
+      error: state.calendarError,
+      demo: demo,
+      tz: TZ,
+      ymd: ymd,
+      addDays: addDays,
+      startOfWeek: startOfWeek,
+      weekdayShort: weekdayShort,
+      longDate: longDate,
+      personByKey: personByKey,
+      filterKeys: filterKeys(),
+      esc: esc,
+      icon: icon
+    });
   }
 
   /* ---------- CHORES ---------- */
@@ -1812,6 +1916,33 @@
         })
         .join("") +
       '<button class="btn primary" data-saveprizes="1">Save prizes & goals</button></div>' +
+      '<div class="card"><div class="chead"><h2>Google calendars</h2></div><p class="muted" style="font-weight:700">Paste each secret iCal address. Only parents can see these links. The hub reads them; it cannot change Google Calendar.</p><div class="setlist" id="feedList">' +
+      (store.calendarFeeds || [])
+        .map(function (f) {
+          return (
+            '<div class="feedrow"><input data-feedlabel="' +
+            f.id +
+            '" value="' +
+            esc(f.label) +
+            '" placeholder="Label"><select data-feedperson="' +
+            f.id +
+            '">' +
+            filterKeys()
+              .map(function (k) {
+                return '<option value="' + k + '"' + (f.person_key === k ? " selected" : "") + ">" + esc(personByKey(k).name) + "</option>";
+              })
+              .join("") +
+            '</select><input class="grow" data-feedurl="' +
+            f.id +
+            '" value="' +
+            esc(f.ics_url || "") +
+            '" placeholder="https://calendar.google.com/calendar/ical/…/basic.ics"><button class="btn" data-delfeed="' +
+            f.id +
+            '">Remove</button></div>'
+          );
+        })
+        .join("") +
+      '</div><div class="tools" style="margin-top:10px"><button class="btn" data-addfeed="1">Add calendar</button><button class="btn primary" data-savefeeds="1">Save calendars</button></div></div>' +
       '<div class="card"><div class="chead"><h2>Family photo</h2></div><p class="muted" style="font-weight:700">Stored in the family backend, not in this browser.</p><input id="photoFile" type="file" accept="image/*"><div class="photo-card" style="margin-top:12px;height:160px">' +
       (store.photoUrl ? '<img src="' + esc(store.photoUrl) + '" alt="">' : '<div class="photo-ph">No photo yet</div>') +
       "</div></div>" +
@@ -2343,6 +2474,81 @@
         });
       return;
     }
+    if (t.dataset.calview) {
+      state.calView = t.dataset.calview;
+      renderCalendar();
+      return;
+    }
+    if (t.dataset.calnav) {
+      var nav = parseInt(t.dataset.calnav, 10);
+      if (nav === 0) {
+        state.calWeek = startOfWeek(ymd());
+        state.calMonth = ymd().slice(0, 7);
+      } else if (state.calView === "week") {
+        state.calWeek = addDays(state.calWeek, 7 * nav);
+      } else {
+        var parts = state.calMonth.split("-");
+        var dt = new Date(Date.UTC(+parts[0], +parts[1] - 1 + nav, 1));
+        state.calMonth = dt.toISOString().slice(0, 7);
+      }
+      renderCalendar();
+      return;
+    }
+    if (t.dataset.filter) {
+      var fk = t.dataset.filter;
+      state.filters[fk] = state.filters[fk] === false;
+      renderCalendar();
+      return;
+    }
+    if (t.dataset.addfeed) {
+      store.calendarFeeds = store.calendarFeeds || [];
+      store.calendarFeeds.push({ id: uid(), label: "New calendar", person_key: "family", ics_url: "", sort_order: store.calendarFeeds.length + 1 });
+      renderSettings();
+      return;
+    }
+    if (t.dataset.delfeed) {
+      store.calendarFeeds = (store.calendarFeeds || []).filter(function (f) { return f.id !== t.dataset.delfeed; });
+      if (!demo && t.dataset.delfeed.length > 20) {
+        sb.from("calendar_feeds").delete().eq("id", t.dataset.delfeed).then(function () { return refresh(); });
+      } else renderSettings();
+      return;
+    }
+    if (t.dataset.savefeeds) {
+      var feeds = (store.calendarFeeds || []).map(function (f, i) {
+        var label = document.querySelector('[data-feedlabel="' + f.id + '"]');
+        var person = document.querySelector('[data-feedperson="' + f.id + '"]');
+        var url = document.querySelector('[data-feedurl="' + f.id + '"]');
+        return {
+          id: f.id,
+          label: label ? label.value.trim() : f.label,
+          person_key: person ? person.value : f.person_key,
+          ics_url: url ? url.value.trim() : f.ics_url,
+          sort_order: i + 1,
+          active: true
+        };
+      });
+      var saveJob;
+      if (demo) {
+        store.calendarFeeds = feeds;
+        saveJob = Promise.resolve();
+      } else {
+        saveJob = Promise.all(feeds.map(function (f) {
+          var row = { household_id: store.household.id, label: f.label, person_key: f.person_key, ics_url: f.ics_url, sort_order: f.sort_order, active: true };
+          if (f.id && f.id.length > 20 && String(f.id).indexOf("id-") !== 0) return sb.from("calendar_feeds").update(row).eq("id", f.id);
+          return sb.from("calendar_feeds").insert(row);
+        }));
+      }
+      saveJob
+        .then(function () {
+          state.calendarLoadedAt = 0;
+          toast("Calendars saved");
+          return refresh();
+        })
+        .catch(function (e) {
+          toast(e.message || "Could not save calendars. Run 005_calendar_feeds.sql first.");
+        });
+      return;
+    }
     if (t.dataset.savepin) {
       var pin = document.getElementById("pinNew").value;
       if (!/^\d{4}$/.test(pin)) {
@@ -2471,6 +2677,7 @@
       document.body.classList.add("night");
     }
     if (parts.indexOf("history") >= 0) state.choreView = "history";
+    if (parts.indexOf("month") >= 0) state.calView = "month";
     var s = parts[0] || "today";
     if (s === "screensaver") {
       go("today");
@@ -2489,6 +2696,18 @@
       loadWeather();
       scheduleClock();
       bumpIdle();
+      setInterval(function () {
+        loadCalendar(true).then(function () {
+          if (state.screen === "today" || state.screen === "calendar") renderScreen(state.screen);
+        });
+      }, CAL_REFRESH_MS);
+      document.addEventListener("visibilitychange", function () {
+        if (!document.hidden) {
+          loadCalendar(true).then(function () {
+            if (state.screen === "today" || state.screen === "calendar") renderScreen(state.screen);
+          });
+        }
+      });
       if (!demo) {
         var channel = sb.channel("family-hub");
         ["households", "members", "chores", "prizes", "chore_completions", "prize_redemptions", "star_events", "tasks", "school_menus", "dinners", "grocery_items"].forEach(function (table) {
