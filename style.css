@@ -269,8 +269,11 @@ body.night .ev{box-shadow:none;}
 .ev.xs{padding:2px 7px;}
 .ev.over{box-shadow:0 0 0 2px var(--card), 0 3px 8px rgba(60,40,20,.12);}
 .ev.xs b{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.ev b{display:block;font-weight:900;font-size:14px;}
-.ev span{font-weight:700;opacity:.85;font-size:12.5px;}
+.ev b{display:block;font-weight:900;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.ev span{display:block;font-weight:700;opacity:.85;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.ev.split{padding:4px 5px;}
+.ev.cols3 b,.ev.cols4 b{font-size:12px;}
+.ev.cols4{padding:3px 4px;border-left-width:3px;}
 .ev.hidden{display:none;}
 .nowline{position:absolute;left:0;right:0;border-top:2px solid var(--sarah);z-index:0;opacity:.9;}
 .nowline::before{content:"";position:absolute;left:-5px;top:-6px;width:10px;height:10px;border-radius:50%;background:var(--sarah);}

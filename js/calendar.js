@@ -73,8 +73,48 @@
 
   function eventAttr(e, canEdit) {
     if (e.hub_id) return ' data-hubevent="' + String(e.hub_id).replace(/"/g, "") + '"';
-    if (canEdit && e.id) return ' data-feedevent="' + String(e.id).replace(/"/g, "") + '"';
+    if (e.id) return ' data-feedevent="' + String(e.id).replace(/"/g, "") + '"';
     return "";
+  }
+
+  function layoutTimed(events) {
+    var items = events.slice().sort(function (a, b) {
+      return a.s - b.s || b.e - a.e;
+    });
+    var clusters = [];
+    var current = [];
+    var clusterEnd = -Infinity;
+    items.forEach(function (ev) {
+      if (current.length && ev.s >= clusterEnd) {
+        clusters.push(current);
+        current = [];
+        clusterEnd = -Infinity;
+      }
+      current.push(ev);
+      clusterEnd = Math.max(clusterEnd, ev.e);
+    });
+    if (current.length) clusters.push(current);
+    clusters.forEach(function (cluster) {
+      var columns = [];
+      cluster.forEach(function (ev) {
+        var placed = false;
+        for (var c = 0; c < columns.length; c++) {
+          var last = columns[c][columns[c].length - 1];
+          if (last.e <= ev.s) {
+            columns[c].push(ev);
+            ev.col = c;
+            placed = true;
+            break;
+          }
+        }
+        if (!placed) {
+          ev.col = columns.length;
+          columns.push([ev]);
+        }
+      });
+      cluster.forEach(function (ev) { ev.cols = columns.length; });
+    });
+    return items;
   }
 
   function render(opts) {
@@ -125,14 +165,19 @@
     days.forEach(function (iso) {
       wk += '<div class="col' + (iso === today ? " today" : "") + '">';
       for (var hh = H0 + 1; hh < H1; hh++) wk += '<div class="hl" style="top:' + ((hh - H0) / (H1 - H0) * 100) + '%"></div>';
-      var timed = events.filter(function (e) { return !e.all_day && e.date === iso; }).map(function (e) {
+      var timed = layoutTimed(events.filter(function (e) { return !e.all_day && e.date === iso; }).map(function (e) {
         return { id: e.id, title: e.title, person_key: e.person_key, hub_id: e.hub_id, sync_status: e.sync_status, s: hoursOf(e.start, opts.tz), e: hoursOf(e.end, opts.tz) };
-      }).sort(function (a, b) { return a.s - b.s; });
+      }));
       timed.forEach(function (e) {
         var top = (Math.max(e.s, H0) - H0) / (H1 - H0) * 100;
         var ht = (Math.min(e.e, H1) - Math.max(e.s, H0)) / (H1 - H0) * 100;
         var p = opts.personByKey(e.person_key);
-        wk += '<div class="ev ' + p.cls + (e.e - e.s < 0.8 ? " xs" : "") + '"' + eventAttr(e, opts.canEdit) + ' style="top:calc(' + top + '% + 2px);height:calc(' + Math.max(ht, 4) + '% - 4px);left:4px;right:4px;"><b>' + opts.esc(e.title) + (e.sync_status === "error" || e.sync_status === "pending" ? " · not synced" : "") + "</b>" + (e.e - e.s < 0.8 ? "" : "<span>" + fmtT(e.s) + " – " + fmtT(e.e) + "</span>") + "</div>";
+        var cols = e.cols || 1;
+        var col = e.col || 0;
+        var place = cols === 1
+          ? "left:4px;right:4px;"
+          : "left:calc(3px + " + col + " * ((100% - 6px) / " + cols + "));width:calc(((100% - 6px) / " + cols + ") - 3px);right:auto;";
+        wk += '<div class="ev ' + p.cls + (e.e - e.s < 0.8 ? " xs" : "") + (cols > 1 ? " split cols" + Math.min(cols, 4) : "") + '"' + eventAttr(e, opts.canEdit) + ' title="' + opts.esc(e.title) + '" style="top:calc(' + top + '% + 2px);height:calc(' + Math.max(ht, 4) + '% - 4px);' + place + '"><b>' + opts.esc(e.title) + (e.sync_status === "error" || e.sync_status === "pending" ? " · not synced" : "") + "</b>" + (e.e - e.s < 0.8 || cols > 2 ? "" : "<span>" + fmtT(e.s) + " – " + fmtT(e.e) + "</span>") + "</div>";
       });
       if (iso === today) {
         var nowH = hoursOf(new Date().toISOString(), opts.tz);
