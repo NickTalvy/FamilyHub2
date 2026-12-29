@@ -94,6 +94,7 @@
     var fail = (opts.feedStatus || []).filter(function (f) { return !f.ok; });
     var banner = "";
     if (opts.error) banner = '<div class="calert">' + opts.esc(opts.error) + "</div>";
+    if (opts.hubError) banner += '<div class="calert">' + opts.esc(opts.hubError) + "</div>";
     else if (fail.length) {
       banner = '<div class="calert">Could not refresh ' + fail.map(function (f) { return opts.esc(f.label); }).join(", ") + ". The rest of the calendar is still shown.</div>";
     } else if (!opts.demo && !(opts.events || []).length && !(opts.feedStatus || []).length) {
@@ -114,7 +115,7 @@
       wk += '<div class="allday' + (iso === today ? " today" : "") + '">';
       events.filter(function (e) { return e.all_day && e.date === iso; }).forEach(function (e) {
         var p = opts.personByKey(e.person_key);
-        wk += '<div class="adchip ' + p.cls + '"' + eventAttr(e, opts.canEdit) + ">" + opts.esc(e.title) + (e.sync_status === "error" ? " · not synced" : "") + "</div>";
+        wk += '<div class="adchip ' + p.cls + '"' + eventAttr(e, opts.canEdit) + ">" + opts.esc(e.title) + (e.sync_status === "error" || e.sync_status === "pending" ? " · not synced" : "") + "</div>";
       });
       wk += "</div>";
     });
@@ -131,7 +132,7 @@
         var top = (Math.max(e.s, H0) - H0) / (H1 - H0) * 100;
         var ht = (Math.min(e.e, H1) - Math.max(e.s, H0)) / (H1 - H0) * 100;
         var p = opts.personByKey(e.person_key);
-        wk += '<div class="ev ' + p.cls + (e.e - e.s < 0.8 ? " xs" : "") + '"' + eventAttr(e, opts.canEdit) + ' style="top:calc(' + top + '% + 2px);height:calc(' + Math.max(ht, 4) + '% - 4px);left:4px;right:4px;"><b>' + opts.esc(e.title) + (e.sync_status === "error" ? " · not synced" : "") + "</b>" + (e.e - e.s < 0.8 ? "" : "<span>" + fmtT(e.s) + " – " + fmtT(e.e) + "</span>") + "</div>";
+        wk += '<div class="ev ' + p.cls + (e.e - e.s < 0.8 ? " xs" : "") + '"' + eventAttr(e, opts.canEdit) + ' style="top:calc(' + top + '% + 2px);height:calc(' + Math.max(ht, 4) + '% - 4px);left:4px;right:4px;"><b>' + opts.esc(e.title) + (e.sync_status === "error" || e.sync_status === "pending" ? " · not synced" : "") + "</b>" + (e.e - e.s < 0.8 ? "" : "<span>" + fmtT(e.s) + " – " + fmtT(e.e) + "</span>") + "</div>";
       });
       if (iso === today) {
         var nowH = hoursOf(new Date().toISOString(), opts.tz);
