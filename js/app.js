@@ -1562,6 +1562,17 @@
     );
   }
 
+  function eventDetailsModal(title, assignee, allDay, startsAt, endsAt, startDate, notes) {
+    openModal(
+      "<h3>" + esc(title) + "</h3>" +
+        '<p class="muted">' + esc(personByKey(assignee).name) + " · " +
+        (allDay ? "All day · " + esc(longDate(startDate)) : esc(fmtTime(new Date(startsAt)) + " – " + fmtTime(new Date(endsAt)))) +
+        "</p>" +
+        (notes ? '<p class="muted">' + esc(notes) + "</p>" : "") +
+        '<div class="mbtns"><button data-close="1">Close</button></div>'
+    );
+  }
+
   function hubEventModal(ev) {
     ev = ev || {
       id: "",
@@ -2922,21 +2933,26 @@
       return;
     }
     if (t.dataset.hubevent) {
-      if (!demo && !isParent()) return;
       var hub = (store.hubEvents || []).filter(function (e) { return e.id === t.dataset.hubevent; })[0];
-      if (hub) hubEventModal(hub);
+      if (!hub) return;
+      if (demo || isParent()) hubEventModal(hub);
+      else eventDetailsModal(hub.title, hub.assignee, hub.all_day, hub.starts_at, hub.ends_at, hub.start_date, hub.notes);
       return;
     }
     if (t.dataset.feedevent) {
-      if (!demo && !isParent()) return;
       var feedEv = (state.calendarEvents || []).filter(function (e) { return e.id === t.dataset.feedevent; })[0];
       if (!feedEv) return;
       var googleId = window.FamilyHubEvents.googleIdFromFeedEvent(feedEv);
+      var canRemove = demo || isParent();
       openModal(
         "<h3>" + esc(feedEv.title) + "</h3>" +
-          '<p class="muted">This copy came from Google Calendar. If it is a leftover duplicate, remove it from Google and the hub.</p>' +
-          '<div class="mbtns"><button data-close="1">Cancel</button>' +
-          '<button class="go" data-delfeedevent="' + esc(googleId) + '">Delete from Google</button></div>'
+          '<p class="muted">' + esc(personByKey(feedEv.person_key).name) + " · " +
+          (feedEv.all_day ? "All day" : esc(fmtTime(new Date(feedEv.start)) + " – " + fmtTime(new Date(feedEv.end)))) +
+          "</p>" +
+          '<p class="muted">This event came from Google Calendar.</p>' +
+          '<div class="mbtns"><button data-close="1">Close</button>' +
+          (canRemove ? '<button class="go" data-delfeedevent="' + esc(googleId) + '">Delete from Google</button>' : "") +
+          "</div>"
       );
       return;
     }

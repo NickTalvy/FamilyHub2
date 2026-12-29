@@ -1,5 +1,5 @@
 /* Family Hub v2 · app shell cache for iPadOS Safari and Android Chrome */
-var CACHE = "familyhub-v2-hub-events-visible";
+var CACHE = "familyhub-v2-overlap-columns";
 var SHELL = [
   "./",
   "./index.html",
