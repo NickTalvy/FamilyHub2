@@ -4,4 +4,6 @@ Kitchen-counter family hub for the Talvy family. Phase 1 is a static site (plain
 
 **Start here:** [SETUP.md](SETUP.md)
 
+The v2 branch is already pointed at the family Supabase project. Kid logins are optional.
+
 v1 on `main` stays live until this work is approved and merged.

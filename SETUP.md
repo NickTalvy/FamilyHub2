@@ -14,7 +14,7 @@ Family Hub v2 is a website. The iPad, iPhone, and Android phone all open the sam
 - The **family data** (chores, stars, tasks, menus, grocery list, photo) lives in a free **Supabase** project, not in the browser.
 - Only people who sign in with a family email and password can see or change that data.
 
-Until you paste the Supabase keys, the site runs in **Demo mode** with sample data and a yellow “Demo mode” badge. That is useful for looking around. It is not the real family data.
+This branch already has the project URL and publishable key in `js/config.js`, so the site talks to the real family backend. If those two values are blank, the site runs in **Demo mode** with sample data and a yellow “Demo mode” badge.
 
 ---
 
@@ -49,58 +49,50 @@ You will run three files, in order. Each file is in this GitHub project under `s
 
 These rules mean: if you are not signed in as a family member, you cannot read or write the family data.
 
-### 2c. Create the four family logins
+### 2c. Create the parent logins (kid logins optional)
 
 1. In Supabase, open **Authentication** → **Users**.
 2. Click **Add user** → **Create new user**.
-3. Create four users, one for each person:
-   - Nick
-   - Sarah
-   - Charlotte
-   - Collin
-4. For each one, enter an email and a password. Turn **Auto Confirm User** on so they can sign in right away.
-5. Write the four emails down. You will paste them into the next SQL file.
-
-Kids can have their own logins, or you can skip kid logins and just use the iPad signed in as a parent. The iPad in the kitchen is usually signed in as Sarah or Nick.
+3. Create a login for **Nick** and a login for **Sarah**.
+4. Kid logins for Charlotte and Collin are optional. The kitchen iPad is signed in as a parent, and the kids still show on Chores and the Star Bank without their own accounts.
+5. For each login, enter an email and a password. Turn **Auto Confirm User** on so they can sign in right away.
+6. Write the parent emails down. You will paste them into the SQL editor in the next step. Do not put real emails in the GitHub files.
 
 ### 2d. Seed the family, chores, and prizes
 
 1. Open `supabase/migrations/003_seed.sql`.
-2. Find the four placeholder emails:
-   - `nick@example.com`
-   - `sarah@example.com`
-   - `charlotte@example.com`
-   - `collin@example.com`
-3. Replace them with the real emails you just created. Keep the quote marks.
-4. Copy the whole file, paste into the SQL editor, **Run**.
+2. Copy the whole file into the SQL editor.
+3. **In the SQL editor only**, replace `nick@example.com` and `sarah@example.com` with the real parent emails. Keep the quote marks.
+4. If a kid has no login, leave `charlotte@example.com` and `collin@example.com` as they are.
+5. Click **Run**.
+6. Do not save those real emails back into the GitHub file.
 
-If you created the users *after* running this file, run the same file again. The last part links each family member to the matching login.
+If you created the parent users *after* running this file, run the same edited SQL again. The last part links each parent row to the matching login. Kid rows with no matching login stay unlinked, which is fine.
+
+### 2e. Star adjustments (needed on the live project)
+
+If `001_schema.sql` already ran before star adjustments existed, also run `supabase/migrations/004_star_adjust.sql` once. That lets a parent set a kid’s starting star total in Settings and records it in history.
 
 ---
 
-## Part 3 — Paste the Supabase URL and anon key
+## Part 3 — Paste the Supabase URL and publishable key
+
+This branch already has the live values. If you ever need to paste them again:
 
 1. In Supabase, open **Project Settings** (gear) → **API**.
 2. Copy the **Project URL**.
-3. Copy the **anon** **public** key. It may also be labeled **publishable**.
+3. Copy the **publishable** key. Older dashboards called this the **anon** **public** key. A publishable key starts with `sb_publishable_`.
 4. In this GitHub project, open `js/config.js`.
-5. Paste the URL and key between the quotes:
-
-```js
-window.FAMILYHUB_CONFIG = {
-  supabaseUrl: "https://YOUR-PROJECT.supabase.co",
-  supabaseAnonKey: "YOUR-ANON-KEY"
-};
-```
-
+5. Paste the URL and key between the quotes.
 6. Save the file and commit it to the v2 branch.
 
-**Never paste the `service_role` key** into this project, into GitHub, or into a text message. That key can bypass security. The website only needs the anon / publishable key.
+**Never paste the `service_role` or secret key** into this project, into GitHub, or into a text message. That key can bypass security. The website only needs the publishable key.
 
-Also in Supabase: **Authentication** → **URL configuration**. Add the website address you will use, for example:
+Also in Supabase: **Authentication** → **URL configuration**.
 
-- `https://nicktalvy.github.io/FamilyHub2/`
-- and, while testing the pull request, whatever preview address you use
+- Set **Site URL** to `https://nicktalvy.github.io/FamilyHub2/`
+- Add that same address under **Redirect URLs**
+- While testing the pull request before merge, also add the preview address you are using (see Part 5)
 
 ---
 
@@ -126,7 +118,13 @@ v1 must keep running on `main` until you approve v2.
 
 ### Preview the pull request without touching the iPad
 
-You can open the files on a computer, or use GitHub’s branch preview if you have one. Demo mode works with no Supabase keys.
+GitHub Pages can serve only one branch. Leave Pages on `main` so the kitchen iPad keeps v1.
+
+To try v2 with real sign-in before merging, open the pull request branch on a computer or phone browser, not on the kitchen iPad Home Screen app. The simplest public preview is:
+
+`https://raw.githack.com/NickTalvy/FamilyHub2/cursor/family-hub-v2-phase1-9366/index.html`
+
+Add that preview origin to Supabase **Redirect URLs** first. Sign in as Nick or Sarah. Do not change the GitHub Pages source until you are ready to merge.
 
 ### When you are ready to switch the iPad to v2
 
@@ -178,6 +176,7 @@ After install, a change made on a phone should show up on the iPad within a few 
 - A kid taps a chore → it waits for a parent. Stars are added only after approval.
 - Prize redeem also waits for a parent.
 - **History** on the Chores tab shows the date, chore or prize, who approved, and the status.
+- **Star carryover from v1:** Settings → Star balances. Type each kid’s current total and tap Save. History records a parent adjustment.
 - **School menu:** Meals → **Add menu**. Paste one school day per line:
 
   `2027-01-04 | Pancakes | Sausage, fruit cup | Chicken tenders | Mash, green beans`
@@ -193,9 +192,10 @@ After install, a change made on a phone should show up on the iPad within a few 
 
 | What you see | What to try |
 | --- | --- |
-| Yellow **Demo mode** badge | `js/config.js` still has empty quotes. Paste the URL and anon key. |
-| Sign-in fails | Confirm the user in Supabase Authentication, and that the email matches `003_seed.sql`. |
-| “This login is not linked to the family yet” | Re-run `003_seed.sql` after the four users exist. |
+| Yellow **Demo mode** badge | `js/config.js` still has empty quotes. Paste the URL and publishable key. |
+| Sign-in fails | Confirm the parent user in Supabase Authentication, and that the email matches what you ran in the SQL editor. |
+| “This login is not linked to the family yet” | Re-run the seed SQL after the parent users exist, with the real parent emails edited in the SQL editor. |
+| Star balance Save fails | Run `004_star_adjust.sql` once in the SQL editor. |
 | Approvals fail on the iPad | Set the parent PIN in Settings. |
 | iPad still shows the old dark v1 | Pages is still serving `main` with v1, which is expected until you merge. |
 | Phone change does not appear on the iPad | Confirm both devices are signed in, and that `002_rls.sql` ran (that turns on live updates). |
@@ -205,12 +205,9 @@ After install, a change made on a phone should show up on the iPad within a few 
 ## What Nick still needs to do
 
 1. Review this pull request. Do not merge until you are happy.
-2. Create the free Supabase project.
-3. Run `001_schema.sql`, then `002_rls.sql`.
-4. Create the four family logins.
-5. Put the real emails in `003_seed.sql` and run it.
-6. Paste the Project URL and anon key into `js/config.js`.
-7. Add the site address to Supabase Auth URL configuration.
-8. Sign in, set the parent PIN, upload a family photo, enter this month’s Rideout menu.
-9. When you approve, merge to `main` so GitHub Pages updates the iPad.
-10. Re-install the Home Screen app on the iPad, iPhone, and Android if the old icon is still v1.
+2. In the SQL editor, run `004_star_adjust.sql` once.
+3. In Authentication → URL configuration, add the preview URL from Part 5, and keep the GitHub Pages URL for later.
+4. Open the preview URL, sign in as Nick or Sarah, set the parent PIN, and set each kid’s star balance from v1.
+5. Upload a family photo and enter this month’s Rideout menu.
+6. When you approve, merge to `main` so GitHub Pages updates the iPad.
+7. Re-install the Home Screen app on the iPad, iPhone, and Android if the old icon is still v1.

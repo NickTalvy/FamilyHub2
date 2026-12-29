@@ -13,7 +13,12 @@ values (
 )
 on conflict (id) do nothing;
 
--- 2) Family members. Put the real login emails here.
+-- 2) Family members.
+-- Replace nick@example.com and sarah@example.com with the real parent emails
+-- in the SQL editor only. Do not commit real emails to GitHub.
+-- Kid logins are optional. If Charlotte or Collin have no login, leave their
+-- example emails as they are. Their rows stay unlinked and the kids still
+-- appear on the iPad.
 insert into public.members
   (id, household_id, email, display_name, role, color_key, color_hex, initial, is_kid, star_balance, sort_order)
 values

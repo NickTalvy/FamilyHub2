@@ -387,6 +387,8 @@
   function kids() {
     return (store.members || []).filter(function (m) {
       return m.is_kid;
+    }).sort(function (a, b) {
+      return (a.sort_order || 0) - (b.sort_order || 0);
     });
   }
   function memberById(id) {
@@ -600,6 +602,24 @@
     setPhoto: function (dataUrl) {
       store.photoUrl = dataUrl;
       return Promise.resolve();
+    },
+    adjustStars: function (memberId, newBalance) {
+      var kid = memberById(memberId);
+      var next = Math.max(0, parseInt(newBalance, 10) || 0);
+      var delta = next - kid.star_balance;
+      if (!delta) return Promise.resolve();
+      kid.star_balance = next;
+      store.events.unshift({
+        id: uid(),
+        member_id: memberId,
+        kind: "adjust",
+        title: "Parent adjustment",
+        points: delta,
+        status: "approved",
+        approved_by_name: store.me.display_name,
+        created_at: new Date().toISOString()
+      });
+      return Promise.resolve();
     }
   };
 
@@ -608,7 +628,7 @@
     return new Promise(function (resolve, reject) {
       if (window.supabase) return resolve();
       var s = document.createElement("script");
-      s.src = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js";
+      s.src = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.min.js";
       s.onload = resolve;
       s.onerror = reject;
       document.head.appendChild(s);
@@ -770,6 +790,11 @@
     checkPin: function (pin) {
       return sb.rpc("pin_ok", { p_pin: pin }).then(function (r) {
         return !!r.data;
+      });
+    },
+    adjustStars: function (memberId, newBalance) {
+      return sb.rpc("adjust_stars", { p_member_id: memberId, p_new_balance: newBalance }).then(function (r) {
+        if (r.error) throw r.error;
       });
     },
     setPhoto: function (file) {
@@ -1210,7 +1235,7 @@
       var sum = events
         .filter(function (e) {
           var d = ymd(new Date(e.created_at));
-          return e.status === "approved" && e.points > 0 && d >= start && d < end;
+          return e.status === "approved" && e.kind !== "adjust" && e.points > 0 && d >= start && d < end;
         })
         .reduce(function (a, e) {
           return a + e.points;
@@ -1257,9 +1282,11 @@
       .slice(0, 40)
       .map(function (e) {
         var d = new Date(e.created_at);
-        var st = e.status === "approved" ? (e.kind === "prize" ? "prize" : "ok") : e.status === "waiting" ? "wait" : "no";
+        var st = e.kind === "adjust" ? "prize" : e.status === "approved" ? (e.kind === "prize" ? "prize" : "ok") : e.status === "waiting" ? "wait" : "no";
         var label =
-          e.status === "waiting"
+          e.kind === "adjust"
+            ? "Adjusted by " + (e.approved_by_name || "parent")
+            : e.status === "waiting"
             ? "Waiting for OK"
             : e.status === "denied"
             ? "Sent back by " + (e.approved_by_name || "parent")
@@ -1689,6 +1716,7 @@
             esc(m.color_hex || "#3B7FC4") +
             '"><span class="muted">' +
             esc(m.role) +
+            (m.is_kid && !m.user_id ? " · no login" : "") +
             "</span></div>"
           );
         })
@@ -1718,7 +1746,28 @@
         })
         .join("") +
       '</div><button class="btn primary" data-savechores="1" style="margin-top:12px">Save chores</button></div>' +
-      '<div class="card"><div class="chead"><h2>Prizes</h2></div><div class="setlist">' +
+      '<div class="card"><div class="chead"><h2>Star balances</h2></div><p class="muted" style="font-weight:700">Set each kid’s current total, including stars carried over from v1. This is saved in history as a parent adjustment.</p><div class="setlist">' +
+      kids()
+        .map(function (k) {
+          return (
+            '<div class="setrow"><span class="avatar ' +
+            k.color_key +
+            '">' +
+            esc(k.initial) +
+            "</span><b class=\"grow\">" +
+            esc(k.display_name) +
+            '</b><input data-starbal="' +
+            k.id +
+            '" type="number" min="0" value="' +
+            k.star_balance +
+            '" style="width:88px"><button class="btn" data-savestars="' +
+            k.id +
+            '">Save</button></div>'
+          );
+        })
+        .join("") +
+      '</div></div>' +
+      '<div class="card"><div class="chead"><h2>Prizes</h2></div><div class="setlist">'
       store.prizes
         .map(function (p) {
           return (
@@ -2272,6 +2321,25 @@
         .then(function () {
           closeModal();
           return refresh();
+        });
+      return;
+    }
+    if (t.dataset.savestars) {
+      var kidId = t.dataset.savestars;
+      var balEl = document.querySelector('[data-starbal="' + kidId + '"]');
+      var nextBal = balEl ? parseInt(balEl.value, 10) : NaN;
+      if (isNaN(nextBal) || nextBal < 0) {
+        toast("Enter a star total of 0 or more");
+        return;
+      }
+      api()
+        .adjustStars(kidId, nextBal)
+        .then(function () {
+          toast("Star balance saved");
+          return refresh();
+        })
+        .catch(function (e) {
+          toast(e.message || "Could not save stars. Run 004_star_adjust.sql if this is the live backend.");
         });
       return;
     }

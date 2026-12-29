@@ -90,7 +90,7 @@ create table if not exists public.star_events (
   id uuid primary key default gen_random_uuid(),
   household_id uuid not null references public.households(id) on delete cascade,
   member_id uuid not null references public.members(id) on delete cascade,
-  kind text not null check (kind in ('chore', 'prize')),
+  kind text not null check (kind in ('chore', 'prize', 'adjust')),
   title text not null,
   points integer not null,
   status text not null check (status in ('waiting', 'approved', 'denied')),
