@@ -1,0 +1,205 @@
+// Hub event sync to Google Calendar. JWT verification must stay ON.
+// The Google refresh token never leaves this function.
+
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.121.0";
+
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+const COLORS: Record<string, string> = { nick: "9", sarah: "11", charlotte: "3", collin: "10", family: "5" };
+
+function json(data: unknown, status = 200) {
+  return new Response(JSON.stringify(data), { status, headers: { ...cors, "Content-Type": "application/json" } });
+}
+
+function googleTitle(assignee: string, title: string, personName: string) {
+  if (!assignee || assignee === "family") return title;
+  return (personName || assignee) + ": " + title;
+}
+
+function payload(ev: Record<string, string | boolean | null>, personName: string) {
+  const assignee = String(ev.assignee || "family");
+  const body: Record<string, unknown> = {
+    summary: googleTitle(assignee, String(ev.title || ""), personName),
+    description: String(ev.notes || ""),
+    colorId: COLORS[assignee] || COLORS.family,
+  };
+  if (ev.all_day) {
+    const start = String(ev.start_date);
+    const inclusiveEnd = String(ev.end_date || start);
+    const [y, m, d] = inclusiveEnd.split("-").map(Number);
+    const next = new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
+    body.start = { date: start };
+    body.end = { date: next };
+  } else {
+    body.start = { dateTime: ev.starts_at, timeZone: "America/New_York" };
+    body.end = { dateTime: ev.ends_at || ev.starts_at, timeZone: "America/New_York" };
+  }
+  if (ev.repeat_rule === "weekly") body.recurrence = ["RRULE:FREQ=WEEKLY"];
+  if (ev.repeat_rule === "monthly") body.recurrence = ["RRULE:FREQ=MONTHLY"];
+  if (ev.repeat_rule === "yearly") body.recurrence = ["RRULE:FREQ=YEARLY"];
+  return body;
+}
+
+async function accessToken(refresh: string) {
+  const res = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      client_id: Deno.env.get("GOOGLE_CLIENT_ID") || "",
+      client_secret: Deno.env.get("GOOGLE_CLIENT_SECRET") || "",
+      refresh_token: refresh,
+      grant_type: "refresh_token",
+    }),
+  });
+  const data = await res.json();
+  if (!res.ok || !data.access_token) throw new Error(data.error_description || "Google login expired. Connect Google again.");
+  return data.access_token as string;
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  try {
+    const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
+    const anon = Deno.env.get("SUPABASE_ANON_KEY")!;
+    const service = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+    const auth = req.headers.get("Authorization") || "";
+    if (!auth) return json({ error: "Sign in required" }, 401);
+
+    const userClient = createClient(supabaseUrl, anon, { global: { headers: { Authorization: auth } } });
+    const { data: userData, error: userErr } = await userClient.auth.getUser();
+    if (userErr || !userData.user) return json({ error: "Sign in required" }, 401);
+
+    const admin = createClient(supabaseUrl, service);
+    const { data: member } = await admin.from("members").select("id,household_id,role").eq("user_id", userData.user.id).maybeSingle();
+    if (!member || member.role !== "parent") return json({ error: "Only a parent can change Google Calendar" }, 403);
+
+    const body = req.method === "POST" ? await req.json().catch(() => ({})) : {};
+    const action = body.action || "sync";
+
+    if (action === "oauth-start") {
+      const clientId = Deno.env.get("GOOGLE_CLIENT_ID") || "";
+      if (!clientId) return json({ error: "Google client ID is not set in Supabase secrets" }, 500);
+      const state = crypto.randomUUID();
+      const returnTo = String(body.return_to || "");
+      if (!/^https:\/\/nicktalvy\.github\.io\/FamilyHub2\/?/.test(returnTo) && !/^http:\/\/localhost:\d+\/?/.test(returnTo)) {
+        return json({ error: "Return address is not allowed" }, 400);
+      }
+      await admin.from("google_oauth_states").insert({
+        state,
+        household_id: member.household_id,
+        user_id: userData.user.id,
+        return_to: returnTo,
+        expires_at: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+      });
+      const redirectUri = supabaseUrl + "/functions/v1/family-events-oauth";
+      const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+      url.searchParams.set("client_id", clientId);
+      url.searchParams.set("redirect_uri", redirectUri);
+      url.searchParams.set("response_type", "code");
+      url.searchParams.set("scope", "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly");
+      url.searchParams.set("access_type", "offline");
+      url.searchParams.set("prompt", "consent");
+      url.searchParams.set("state", state);
+      return json({ url: url.toString() });
+    }
+
+    const { data: conn } = await admin.from("google_oauth").select("refresh_token,calendar_id,calendar_summary").eq("household_id", member.household_id).maybeSingle();
+
+    if (action === "status") {
+      return json({ connected: !!conn, calendar_id: conn?.calendar_id || null, calendar_summary: conn?.calendar_summary || null });
+    }
+
+    if (!conn) return json({ error: "Connect Google in Settings first" }, 400);
+    const token = await accessToken(conn.refresh_token);
+
+    if (action === "list-calendars") {
+      const res = await fetch("https://www.googleapis.com/calendar/v3/users/me/calendarList", {
+        headers: { Authorization: "Bearer " + token },
+      });
+      const data = await res.json();
+      if (!res.ok) return json({ error: data.error?.message || "Could not list calendars" }, 502);
+      return json({
+        calendars: (data.items || []).map((c: { id: string; summary: string }) => ({ id: c.id, summary: c.summary })),
+        calendar_id: conn.calendar_id,
+      });
+    }
+
+    if (action === "set-calendar") {
+      await admin.from("google_oauth").update({
+        calendar_id: body.calendar_id,
+        calendar_summary: body.calendar_summary || "",
+      }).eq("household_id", member.household_id);
+      return json({ ok: true });
+    }
+
+    if (action === "disconnect") {
+      await admin.from("google_oauth").delete().eq("household_id", member.household_id);
+      return json({ ok: true });
+    }
+
+    const calendarId = conn.calendar_id;
+    if (!calendarId) return json({ error: "Pick which Google calendar to write to" }, 400);
+
+    let query = admin.from("hub_events").select("*").eq("household_id", member.household_id);
+    if (body.event_id) query = query.eq("id", body.event_id);
+    else query = query.in("sync_status", ["pending", "error"]);
+    const { data: events } = await query;
+    const results = [];
+
+    for (const ev of events || []) {
+      const { data: person } = await admin.from("members").select("display_name").eq("household_id", member.household_id).eq("color_key", ev.assignee).maybeSingle();
+      const personName = ev.assignee === "family" ? "Family" : person?.display_name || ev.assignee;
+      try {
+        if (body.delete_id && body.delete_id === ev.id) {
+          if (ev.google_event_id) {
+            const del = await fetch(
+              "https://www.googleapis.com/calendar/v3/calendars/" + encodeURIComponent(calendarId) + "/events/" + encodeURIComponent(ev.google_event_id),
+              { method: "DELETE", headers: { Authorization: "Bearer " + token } },
+            );
+            if (!del.ok && del.status !== 404 && del.status !== 410) throw new Error("Google could not delete the event");
+          }
+          await admin.from("hub_events").delete().eq("id", ev.id);
+          results.push({ id: ev.id, ok: true, deleted: true });
+          continue;
+        }
+
+        const googleBody = payload(ev, personName);
+        let googleId = ev.google_event_id;
+        const endpoint = "https://www.googleapis.com/calendar/v3/calendars/" + encodeURIComponent(calendarId) + "/events";
+        const res = await fetch(googleId ? endpoint + "/" + encodeURIComponent(googleId) : endpoint, {
+          method: googleId ? "PATCH" : "POST",
+          headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+          body: JSON.stringify(googleBody),
+        });
+        const saved = await res.json();
+        if (!res.ok) throw new Error(saved.error?.message || "Google write failed");
+        googleId = saved.id;
+        await admin.from("hub_events").update({
+          google_event_id: googleId,
+          google_calendar_id: calendarId,
+          sync_status: "synced",
+          sync_error: null,
+          updated_at: new Date().toISOString(),
+        }).eq("id", ev.id);
+        results.push({ id: ev.id, ok: true, google_event_id: googleId });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Google write failed";
+        await admin.from("hub_events").update({ sync_status: "error", sync_error: message, updated_at: new Date().toISOString() }).eq("id", ev.id);
+        results.push({ id: ev.id, ok: false, error: message });
+      }
+    }
+
+    if (body.delete_id && !(events || []).some((e) => e.id === body.delete_id)) {
+      await admin.from("hub_events").delete().eq("id", body.delete_id).eq("household_id", member.household_id);
+      results.push({ id: body.delete_id, ok: true, deleted: true });
+    }
+
+    return json({ results });
+  } catch (err) {
+    return json({ error: err instanceof Error ? err.message : "Sync failed" }, 500);
+  }
+});
