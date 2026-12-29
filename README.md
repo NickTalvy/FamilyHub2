@@ -1,6 +1,9 @@
-# Welcome to GitHub Desktop!
+# Family Hub v2
 
-This is your README. READMEs are where you can communicate what your project is and how to use it.
+Kitchen-counter family hub for the Talvy family. Phase 1 is a static site (plain HTML, CSS, and JavaScript) that can be hosted on GitHub Pages. Family data lives in Supabase, not in the browser.
 
-Write your name on line 6, save it, and then head back to GitHub Desktop.
-Nick
+**Start here:** [SETUP.md](SETUP.md)
+
+The v2 branch is already pointed at the family Supabase project. Kid logins are optional.
+
+v1 on `main` stays live until this work is approved and merged.
