@@ -744,6 +744,14 @@
           var afterFeeds = sb.from("hub_events").select("*").eq("household_id", hid).then(function (hubRes) {
             if (!hubRes.error) store.hubEvents = hubRes.data || [];
           }).then(function () {
+            var pendingDelete = (store.hubEvents || []).some(function (e) { return e.sync_status === "pending_delete"; });
+            if (!pendingDelete || meRes.data.role !== "parent") return;
+            return sb.functions.invoke("family-events-sync", { body: { action: "sync" } }).then(function () {
+              return sb.from("hub_events").select("*").eq("household_id", hid).then(function (hubRes) {
+                if (!hubRes.error) store.hubEvents = hubRes.data || [];
+              });
+            }).catch(function () {});
+          }).then(function () {
             return sb.from("hub_google_tombstones").select("google_event_id,hidden_until").eq("household_id", hid).then(function (tombRes) {
               if (!tombRes.error) store.googleTombstones = tombRes.data || [];
             });
@@ -982,7 +990,7 @@
       : state.feedEvents || [];
     state.calendarEvents = window.FamilyHubEvents.mergeCalendar(
       feeds,
-      store.hubEvents || [],
+      (store.hubEvents || []).filter(function (e) { return e.sync_status !== "pending_delete"; }),
       Date.now() - 7 * 86400000,
       Date.now() + 42 * 86400000,
       hiddenGoogleMap()
@@ -1474,7 +1482,7 @@
 
   function hubManageHtml() {
     if (!(demo || isParent())) return "";
-    var rows = (store.hubEvents || []).slice().sort(function (a, b) {
+    var rows = (store.hubEvents || []).filter(function (e) { return e.sync_status !== "pending_delete"; }).slice().sort(function (a, b) {
       return String(a.starts_at || a.start_date || "").localeCompare(String(b.starts_at || b.start_date || ""));
     });
     if (!rows.length) return "";
@@ -1597,13 +1605,17 @@
     };
   }
 
-  function syncHubEvent(id, deleting, updating) {
+  function syncHubEvent(id, deleting, updating, googleEventId, googleCalendarId) {
     if (demo) return Promise.resolve();
-    return sb.functions.invoke("family-events-sync", { body: { action: "sync", event_id: id, delete_id: deleting ? id : null, update: !!updating } }).then(function (res) {
+    var body = deleting
+      ? { action: "delete", event_id: id, delete_id: id, google_event_id: googleEventId || null, google_calendar_id: googleCalendarId || null }
+      : { action: "sync", event_id: id, update: !!updating };
+    return sb.functions.invoke("family-events-sync", { body: body }).then(function (res) {
       if (res.error) throw res.error;
       if (res.data && res.data.error) throw new Error(res.data.error);
       var failed = ((res.data && res.data.results) || []).filter(function (r) { return r && r.ok === false; })[0];
       if (failed) throw new Error(failed.error || "Google sync failed");
+      if (deleting && !(res.data && res.data.deleted)) throw new Error("Google delete did not finish");
     });
   }
 
@@ -2907,7 +2919,7 @@
       rebuildCalendar();
       var dropJob = demo
         ? Promise.resolve()
-        : sb.functions.invoke("family-events-sync", { body: { action: "delete-google", google_event_id: dropId } }).then(function (res) {
+        : sb.functions.invoke("family-events-sync", { body: { action: "delete-google", google_event_id: dropId, google_calendar_id: (store.googleStatus && store.googleStatus.calendar_id) || null } }).then(function (res) {
             if (res.error) throw res.error;
             if (res.data && res.data.error) throw new Error(res.data.error);
           });
@@ -2968,9 +2980,10 @@
     }
     if (t.dataset.delevent) {
       var delId = t.dataset.delevent;
+      var delEv = (store.hubEvents || []).filter(function (e) { return e.id === delId; })[0] || {};
       closeModal();
       removeHubLocal(delId);
-      var delJob = demo ? Promise.resolve() : syncHubEvent(delId, true);
+      var delJob = demo ? Promise.resolve() : syncHubEvent(delId, true, false, delEv.google_event_id, delEv.google_calendar_id);
       delJob.then(function () {
         return refresh().then(function () { return loadCalendar(true); }).then(function () { paintCalendarScreens(); });
       }).catch(function (e) {
@@ -2981,7 +2994,12 @@
     }
     if (t.dataset.retryevent || t.dataset.googleretry) {
       var retryId = t.dataset.retryevent || null;
-      (demo ? Promise.resolve() : sb.functions.invoke("family-events-sync", { body: { action: "sync", event_id: retryId } }))
+      (demo ? Promise.resolve() : sb.functions.invoke("family-events-sync", { body: { action: "sync", event_id: retryId } }).then(function (res) {
+        if (res.error) throw res.error;
+        if (res.data && res.data.error) throw new Error(res.data.error);
+        var failed = ((res.data && res.data.results) || []).filter(function (r) { return r && r.ok === false; })[0];
+        if (failed) throw new Error(failed.error || "Retry failed");
+      }))
         .then(function () { toast("Sync retried"); closeModal(); return refresh(); })
         .catch(function (e) { toast(e.message || "Retry failed"); });
       return;
