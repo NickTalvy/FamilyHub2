@@ -1,8 +1,9 @@
 /* Family Hub v2 · app shell cache for iPadOS Safari and Android Chrome */
-var CACHE = "familyhub-v2-hub-events";
+var CACHE = "familyhub-v2-hub-events-privacy";
 var SHELL = [
   "./",
   "./index.html",
+  "./privacy.html",
   "./style.css",
   "./js/hub-events.js",
   "./js/calendar.js",
@@ -46,7 +47,11 @@ self.addEventListener("fetch", function (event) {
       return res;
     }).catch(function () {
       return caches.match(req).then(function (hit) {
-        return hit || caches.match("./index.html");
+        if (hit) return hit;
+        if (url.pathname.endsWith("/privacy.html")) {
+          return new Response("Privacy policy is unavailable offline.", { status: 503, headers: { "Content-Type": "text/plain" } });
+        }
+        return caches.match("./index.html");
       });
     })
   );
