@@ -246,6 +246,79 @@ The hub refreshes calendars about every 12 minutes, and again when you come back
 
 ---
 
+## Hub events that write to Google Calendar
+
+Hub events are added on the Calendar tab. They are saved in Family Hub first, then written into the shared Google **Family** calendar. If Google is down, the hub event stays and shows **not synced**.
+
+Nick never pastes the Google client secret into chat or into this GitHub project. Those values go only into Supabase secrets.
+
+### G1. Google Cloud Console
+
+Do this on a computer.
+
+1. Open [https://console.cloud.google.com](https://console.cloud.google.com) and sign in as Nick.
+2. Create a project, for example `Family Hub`.
+3. Open **APIs & Services → Library**, search **Google Calendar API**, and click **Enable**.
+4. Open **APIs & Services → OAuth consent screen**.
+5. Choose **External**, then fill in the app name `Family Hub` and Nick’s email.
+6. Add scopes:
+   - `https://www.googleapis.com/auth/calendar.events`
+   - `https://www.googleapis.com/auth/calendar.calendarlist.readonly`
+7. Add Nick and Sarah as test users if the screen asks.
+8. **Publish the app to In production.** If it stays in Testing, Google expires the refresh token after 7 days.
+9. Google may show an **unverified app** warning because this is a private family app. Click **Advanced**, then **Go to Family Hub (unsafe)**. That warning is expected until Google verifies the app. Only Nick and Sarah should connect.
+10. Open **APIs & Services → Credentials → Create credentials → OAuth client ID**.
+11. Application type: **Web application**.
+12. Authorized redirect URI, exactly:
+
+    `https://skdfjagdvmjzyoftxhtm.supabase.co/functions/v1/family-events-oauth`
+
+13. Create the client. Copy the **Client ID** and **Client secret**. Do not put them in GitHub or in chat.
+
+### G2. Supabase secrets
+
+1. In Supabase, open **Edge Functions → Secrets**.
+2. Add `GOOGLE_CLIENT_ID` with the Client ID.
+3. Add `GOOGLE_CLIENT_SECRET` with the Client secret.
+4. Do not name them anything else. The functions look for those two names.
+
+### G3. SQL
+
+1. Open **SQL Editor**.
+2. Run `supabase/migrations/007_hub_events.sql`.
+
+### G4. Two Edge Functions
+
+**family-events-sync** (JWT verification ON)
+
+1. Deploy a new function named exactly `family-events-sync`.
+2. Paste all of `supabase/functions/family-events-sync/index.ts`.
+3. Leave **Verify JWT** on.
+4. Deploy.
+
+**family-events-oauth** (JWT verification OFF)
+
+1. Deploy a new function named exactly `family-events-oauth`.
+2. Paste all of `supabase/functions/family-events-oauth/index.ts`.
+3. Turn **Verify JWT** off for this function only. Google’s redirect cannot send the Family Hub login.
+4. Deploy.
+
+### G5. Connect Google in Settings
+
+1. Merge this pull request, then refresh Family Hub.
+2. Sign in as Nick or Sarah.
+3. Open **Settings → Write hub events to Google**.
+4. Click **Connect Google**.
+5. Choose the Google account that owns the Family calendar.
+6. If you see the unverified-app warning, click **Advanced**, then continue.
+7. After Google returns, Settings should say Connected.
+8. Click **Choose calendar** and pick the calendar named **Family**.
+9. Open **Calendar → Add**, save an event, and confirm it appears in Google Calendar.
+
+If a save says **not synced**, use **Retry unsynced** in Settings.
+
+---
+
 ## If something looks wrong
 
 | What you see | What to try |
@@ -263,8 +336,7 @@ The hub refreshes calendars about every 12 minutes, and again when you come back
 
 ## What Nick still needs to do
 
-1. Review this calendar CPU-limit pull request. Do not merge until you are happy.
-2. Run `006_calendar_cache.sql` in the SQL editor.
-3. Open the existing `family-calendar` Edge Function, replace its code with the new `index.ts`, and deploy.
-4. Refresh Family Hub and open the Calendar tab. The saved Google feeds should load.
-5. Refresh the iPad and phones.
+1. Review this pull request. Do not merge until you are happy.
+2. Follow the Google Calendar write section above: Cloud Console, secrets, `007_hub_events.sql`, and both Edge Functions.
+3. After merge, connect Google in Settings and add a test event from the Calendar tab.
+4. Refresh the iPad and phones.

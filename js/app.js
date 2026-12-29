@@ -335,7 +335,22 @@
         { id: "feed-nick", label: "Nick", person_key: "nick", ics_url: "", sort_order: 1 },
         { id: "feed-sarah", label: "Sarah", person_key: "sarah", ics_url: "", sort_order: 2 },
         { id: "feed-family", label: "Family", person_key: "family", ics_url: "", sort_order: 3 }
-      ]
+      ],
+      hubEvents: [
+        {
+          id: "hub-demo-1",
+          title: "Piano recital",
+          notes: "",
+          starts_at: nyWall(addDays(startOfWeek(ymd()), 1), "10:00"),
+          ends_at: nyWall(addDays(startOfWeek(ymd()), 1), "11:00"),
+          all_day: false,
+          repeat_rule: null,
+          assignee: "sarah",
+          google_event_id: null,
+          sync_status: "synced"
+        }
+      ],
+      googleStatus: { connected: false, calendar_summary: "Family" }
     };
   }
 
@@ -696,12 +711,22 @@
             grocery: parts[10].data,
             me: meRes.data,
             photoUrl: null,
-            calendarFeeds: []
+            calendarFeeds: [],
+            hubEvents: [],
+            googleStatus: { connected: false }
           };
-          var afterFeeds = Promise.resolve();
+          var afterFeeds = sb.from("hub_events").select("*").eq("household_id", hid).then(function (hubRes) {
+            if (!hubRes.error) store.hubEvents = hubRes.data || [];
+          });
           if (meRes.data.role === "parent") {
-            afterFeeds = sb.from("calendar_feeds").select("id,label,person_key,ics_url,sort_order,active").eq("household_id", hid).order("sort_order").then(function (feedRes) {
-              if (!feedRes.error) store.calendarFeeds = feedRes.data || [];
+            afterFeeds = afterFeeds.then(function () {
+              return sb.from("calendar_feeds").select("id,label,person_key,ics_url,sort_order,active").eq("household_id", hid).order("sort_order").then(function (feedRes) {
+                if (!feedRes.error) store.calendarFeeds = feedRes.data || [];
+              });
+            }).then(function () {
+              return sb.rpc("google_connection_status").then(function (st) {
+                if (!st.error && st.data && st.data[0]) store.googleStatus = st.data[0];
+              });
             });
           }
           return afterFeeds.then(function () {
@@ -854,12 +879,17 @@
 
   function loadCalendar(force) {
     if (demo) {
-      state.calendarEvents = window.FamilyCalendar.demoEvents({
-        ymd: ymd,
-        startOfWeek: startOfWeek,
-        addDays: addDays,
-        nyWall: nyWall
-      });
+      state.calendarEvents = window.FamilyHubEvents.mergeCalendar(
+        window.FamilyCalendar.demoEvents({
+          ymd: ymd,
+          startOfWeek: startOfWeek,
+          addDays: addDays,
+          nyWall: nyWall
+        }),
+        store.hubEvents || [],
+        Date.now() - 7 * 86400000,
+        Date.now() + 42 * 86400000
+      );
       state.calendarFeedsStatus = [];
       state.calendarError = null;
       state.calendarLoadedAt = Date.now();
@@ -874,7 +904,12 @@
         if (res.error) throw res.error;
         var data = res.data || {};
         if (data.error) throw new Error(data.error);
-        state.calendarEvents = data.events || [];
+        state.calendarEvents = window.FamilyHubEvents.mergeCalendar(
+          data.events || [],
+          store.hubEvents || [],
+          Date.now() - 7 * 86400000,
+          Date.now() + 42 * 86400000
+        );
         state.calendarFeedsStatus = data.feeds || [];
         state.calendarError = null;
         state.calendarLoadedAt = Date.now();
@@ -1258,7 +1293,78 @@
       personByKey: personByKey,
       filterKeys: filterKeys(),
       esc: esc,
-      icon: icon
+      icon: icon,
+      canEdit: demo || isParent()
+    });
+  }
+
+  function hubEventModal(ev) {
+    ev = ev || {
+      id: "",
+      title: "",
+      notes: "",
+      assignee: "family",
+      all_day: false,
+      repeat_rule: "",
+      start_date: ymd(),
+      end_date: ymd(),
+      starts_at: nyWall(ymd(), "16:00"),
+      ends_at: nyWall(ymd(), "17:00"),
+      sync_status: "pending"
+    };
+    var startLocal = ev.starts_at ? new Date(ev.starts_at) : new Date();
+    var endLocal = ev.ends_at ? new Date(ev.ends_at) : new Date(startLocal.getTime() + 3600000);
+    function localValue(d) {
+      var p = nyParts(d);
+      var date = ymd(d);
+      var hh = String(parseInt(new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", hour12: false }).format(d), 10)).padStart(2, "0");
+      return date + "T" + hh + ":" + p.minute;
+    }
+    openModal(
+      "<h3>" + (ev.id ? "Edit event" : "New event") + "</h3>" +
+        '<label class="field"><span>Title</span><input id="evTitle" value="' + esc(ev.title) + '"></label>' +
+        '<label class="field"><span>Who</span><select id="evWho">' +
+        filterKeys().map(function (k) {
+          return '<option value="' + k + '"' + ((ev.assignee || "family") === k ? " selected" : "") + ">" + esc(personByKey(k).name) + "</option>";
+        }).join("") +
+        "</select></label>" +
+        '<label class="field"><span>All day</span><select id="evAllDay"><option value="0"' + (!ev.all_day ? " selected" : "") + ">No</option><option value=\"1\"" + (ev.all_day ? " selected" : "") + ">Yes</option></select></label>" +
+        '<label class="field"><span>Starts</span><input id="evStart" type="datetime-local" value="' + esc(localValue(startLocal)) + '"></label>' +
+        '<label class="field"><span>Ends</span><input id="evEnd" type="datetime-local" value="' + esc(localValue(endLocal)) + '"></label>' +
+        '<label class="field"><span>Repeat</span><select id="evRepeat"><option value="">Does not repeat</option><option value="weekly"' + (ev.repeat_rule === "weekly" ? " selected" : "") + ">Weekly</option><option value=\"monthly\"" + (ev.repeat_rule === "monthly" ? " selected" : "") + ">Monthly</option><option value=\"yearly\"" + (ev.repeat_rule === "yearly" ? " selected" : "") + ">Yearly</option></select></label>" +
+        '<label class="field"><span>Notes</span><textarea id="evNotes">' + esc(ev.notes || "") + "</textarea></label>" +
+        (ev.sync_status === "error" ? '<p class="muted">Not synced to Google yet.</p><button class="btn" data-retryevent="' + ev.id + '">Retry Google sync</button>' : "") +
+        '<div class="mbtns"><button data-close="1">Cancel</button>' +
+        (ev.id ? '<button data-delevent="' + ev.id + '">Delete</button>' : "") +
+        '<button class="go" data-saveevent="' + (ev.id || "") + '">Save</button></div>',
+      true
+    );
+  }
+
+  function readHubForm(id) {
+    var startVal = document.getElementById("evStart").value;
+    var endVal = document.getElementById("evEnd").value;
+    var allDay = document.getElementById("evAllDay").value === "1";
+    return {
+      id: id || "",
+      title: document.getElementById("evTitle").value.trim(),
+      notes: document.getElementById("evNotes").value.trim(),
+      assignee: document.getElementById("evWho").value,
+      all_day: allDay,
+      repeat_rule: document.getElementById("evRepeat").value || null,
+      start_date: startVal.slice(0, 10),
+      end_date: endVal.slice(0, 10),
+      starts_at: allDay ? null : nyWall(startVal.slice(0, 10), startVal.slice(11, 16)),
+      ends_at: allDay ? null : nyWall(endVal.slice(0, 10), endVal.slice(11, 16)),
+      sync_status: "pending"
+    };
+  }
+
+  function syncHubEvent(id, deleting) {
+    if (demo) return Promise.resolve();
+    return sb.functions.invoke("family-events-sync", { body: { action: "sync", event_id: id, delete_id: deleting ? id : null } }).then(function (res) {
+      if (res.error) throw res.error;
+      if (res.data && res.data.error) throw new Error(res.data.error);
     });
   }
 
@@ -1945,6 +2051,11 @@
         })
         .join("") +
       '</div><div class="tools" style="margin-top:10px"><button class="btn" data-addfeed="1">Add calendar</button><button class="btn primary" data-savefeeds="1">Save calendars</button></div></div>' +
+      '<div class="card"><div class="chead"><h2>Write hub events to Google</h2></div><p class="muted" style="font-weight:700">' +
+      (store.googleStatus && store.googleStatus.connected
+        ? "Connected. Hub events write to " + esc(store.googleStatus.calendar_summary || "the chosen calendar") + "."
+        : "Not connected. A parent connects Google once.") +
+      '</p><div class="tools" style="margin-top:10px"><button class="btn primary" data-googleconnect="1">Connect Google</button><button class="btn" data-googlecals="1">Choose calendar</button><button class="btn" data-googleretry="1">Retry unsynced</button></div></div>' +
       '<div class="card"><div class="chead"><h2>Family photo</h2></div><p class="muted" style="font-weight:700">Stored in the family backend, not in this browser.</p><input id="photoFile" type="file" accept="image/*"><div class="photo-card" style="margin-top:12px;height:160px">' +
       (store.photoUrl ? '<img src="' + esc(store.photoUrl) + '" alt="">' : '<div class="photo-ph">No photo yet</div>') +
       "</div></div>" +
@@ -2198,7 +2309,7 @@
   /* ---------- events ---------- */
   document.addEventListener("click", function (ev) {
     bumpIdle();
-    var t = ev.target.closest("button, .gi, .task, .saver, .overlay, .dcell, .more");
+    var t = ev.target.closest("button, .gi, .task, .saver, .overlay, .dcell, .more, [data-hubevent]");
     if (!t) return;
     if (t.classList.contains("saver") || t.id === "saver") {
       showSaver(false);
@@ -2474,6 +2585,107 @@
         .catch(function (e) {
           toast(e.message || "Could not save stars. Run 004_star_adjust.sql if this is the live backend.");
         });
+      return;
+    }
+    if (t.dataset.addevent) {
+      if (!demo && !isParent()) { toast("Only a parent can add events"); return; }
+      hubEventModal(null);
+      return;
+    }
+    if (t.dataset.hubevent) {
+      if (!demo && !isParent()) return;
+      var hub = (store.hubEvents || []).filter(function (e) { return e.id === t.dataset.hubevent; })[0];
+      if (hub) hubEventModal(hub);
+      return;
+    }
+    if (t.dataset.saveevent !== undefined) {
+      var payload = readHubForm(t.dataset.saveevent);
+      if (!payload.title) { toast("Add a title"); return; }
+      var saveJob;
+      if (demo) {
+        if (payload.id) {
+          store.hubEvents = store.hubEvents.map(function (e) { return e.id === payload.id ? Object.assign(e, payload, { sync_status: "synced" }) : e; });
+        } else {
+          payload.id = uid();
+          payload.sync_status = "synced";
+          store.hubEvents.push(payload);
+        }
+        saveJob = Promise.resolve();
+      } else {
+        var row = {
+          household_id: store.household.id,
+          title: payload.title,
+          notes: payload.notes,
+          assignee: payload.assignee,
+          all_day: payload.all_day,
+          repeat_rule: payload.repeat_rule,
+          start_date: payload.start_date,
+          end_date: payload.end_date,
+          starts_at: payload.starts_at,
+          ends_at: payload.ends_at,
+          sync_status: "pending",
+          updated_at: new Date().toISOString()
+        };
+        saveJob = (payload.id
+          ? sb.from("hub_events").update(row).eq("id", payload.id).select("id").single()
+          : sb.from("hub_events").insert(row).select("id").single()
+        ).then(function (saved) {
+          if (saved.error) throw saved.error;
+          return syncHubEvent(saved.data.id, false).catch(function () {});
+        });
+      }
+      saveJob.then(function () {
+        closeModal();
+        toast("Event saved");
+        return refresh();
+      }).catch(function (e) { toast(e.message || "Could not save event"); });
+      return;
+    }
+    if (t.dataset.delevent) {
+      var delId = t.dataset.delevent;
+      var delJob = demo
+        ? Promise.resolve().then(function () { store.hubEvents = store.hubEvents.filter(function (e) { return e.id !== delId; }); })
+        : syncHubEvent(delId, true);
+      delJob.then(function () { closeModal(); return refresh(); }).catch(function (e) {
+        toast(e.message || "Could not delete the Google event. The hub event was kept.");
+      });
+      return;
+    }
+    if (t.dataset.retryevent || t.dataset.googleretry) {
+      var retryId = t.dataset.retryevent || null;
+      (demo ? Promise.resolve() : sb.functions.invoke("family-events-sync", { body: { action: "sync", event_id: retryId } }))
+        .then(function () { toast("Sync retried"); closeModal(); return refresh(); })
+        .catch(function (e) { toast(e.message || "Retry failed"); });
+      return;
+    }
+    if (t.dataset.googleconnect) {
+      if (demo) { toast("Demo mode does not connect to Google"); return; }
+      sb.functions.invoke("family-events-sync", { body: { action: "oauth-start", return_to: location.origin + location.pathname } })
+        .then(function (res) {
+          if (res.error || !res.data || !res.data.url) throw new Error((res.data && res.data.error) || "Could not start Google connect");
+          location.href = res.data.url;
+        })
+        .catch(function (e) { toast(e.message || "Could not connect Google"); });
+      return;
+    }
+    if (t.dataset.googlecals) {
+      if (demo) { toast("Demo mode uses the Family calendar"); return; }
+      sb.functions.invoke("family-events-sync", { body: { action: "list-calendars" } }).then(function (res) {
+        if (res.error || !res.data || res.data.error) throw new Error((res.data && res.data.error) || "Could not list calendars");
+        openModal(
+          "<h3>Write hub events to</h3><label class=\"field\"><span>Google calendar</span><select id=\"googleCalPick\">" +
+            (res.data.calendars || []).map(function (c) {
+              return '<option value="' + esc(c.id) + '"' + (c.id === res.data.calendar_id ? " selected" : "") + ">" + esc(c.summary) + "</option>";
+            }).join("") +
+            '</select></label><div class="mbtns"><button data-close="1">Cancel</button><button class="go" data-savecal="1">Save</button></div>'
+        );
+      }).catch(function (e) { toast(e.message || "Connect Google first"); });
+      return;
+    }
+    if (t.dataset.savecal) {
+      var sel = document.getElementById("googleCalPick");
+      sb.functions.invoke("family-events-sync", { body: { action: "set-calendar", calendar_id: sel.value, calendar_summary: sel.options[sel.selectedIndex].text } })
+        .then(function () { closeModal(); toast("Calendar saved"); return refresh(); });
       return;
     }
     if (t.dataset.calview) {
