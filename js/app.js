@@ -873,6 +873,7 @@
         return loadCalendar(false);
       })
       .then(function () {
+        if (modalOpen()) return;
         renderAll();
       });
   }
@@ -964,6 +965,43 @@
     if (!el) return false;
     var tag = el.tagName;
     return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+  }
+  function modalOpen() {
+    return document.getElementById("overlay").classList.contains("on");
+  }
+  function captureView() {
+    var grid = document.querySelector("#settings .settingsgrid");
+    var active = document.activeElement;
+    var focus = null;
+    if (active && active !== document.body && document.getElementById("appRoot").contains(active)) {
+      focus = {
+        id: active.id || "",
+        attr: "",
+        value: ""
+      };
+      ["data-feedlabel", "data-feedurl", "data-feedperson", "data-memname", "data-chorename", "data-chorepts", "data-prizename", "data-prizecost", "data-starbal", "data-goal"].forEach(function (name) {
+        if (active.getAttribute(name)) {
+          focus.attr = name;
+          focus.value = active.getAttribute(name);
+        }
+      });
+    }
+    return {
+      settings: grid ? grid.scrollTop : 0,
+      windowY: window.scrollY || 0,
+      focus: focus
+    };
+  }
+  function restoreView(view) {
+    if (!view) return;
+    var grid = document.querySelector("#settings .settingsgrid");
+    if (grid) grid.scrollTop = view.settings;
+    if (view.windowY) window.scrollTo(0, view.windowY);
+    if (!view.focus || modalOpen()) return;
+    var el = null;
+    if (view.focus.id) el = document.getElementById(view.focus.id);
+    else if (view.focus.attr) el = document.querySelector("[" + view.focus.attr + '="' + view.focus.value + '"]');
+    if (el && el.focus) el.focus();
   }
 
   /* ---------- nav ---------- */
@@ -1901,6 +1939,7 @@
 
   /* ---------- SETTINGS ---------- */
   function renderSettings() {
+    var view = captureView();
     if (!demo && !isParent()) {
       document.getElementById("settings").innerHTML =
         '<div class="card"><h2>Settings</h2><p class="muted">Only a parent can change settings.</p></div>';
@@ -2065,6 +2104,7 @@
       esc(store.household.countdown_date || "") +
       '"></label><button class="btn primary" data-savecd="1">Save countdown</button></div>' +
       "</div>";
+    restoreView(view);
   }
 
   /* ---------- screensaver ---------- */
@@ -2114,7 +2154,7 @@
     if (face) face.innerHTML = p.hour + ":" + p.minute + "<small>" + p.dayPeriod + "</small>";
     var sc = document.getElementById("saverClock");
     if (sc) sc.innerHTML = p.hour + ":" + p.minute + "<small>" + p.dayPeriod + "</small>";
-    if (state.screen === "today" && !focusedField()) renderToday();
+    if (state.screen === "today" && !focusedField() && !modalOpen()) renderToday();
   }
   function scheduleClock() {
     tickClock();
@@ -2132,6 +2172,8 @@
     if (s === "settings") renderSettings();
   }
   function renderAll() {
+    if (modalOpen()) return;
+    var view = captureView();
     renderNav();
     renderToday();
     renderCalendar();
@@ -2140,6 +2182,7 @@
     renderTasks();
     renderSettings();
     if (state.saver) renderSaver();
+    restoreView(view);
   }
 
   /* ---------- PIN / approvals ---------- */
@@ -2309,15 +2352,16 @@
   /* ---------- events ---------- */
   document.addEventListener("click", function (ev) {
     bumpIdle();
-    var t = ev.target.closest("button, .gi, .task, .saver, .overlay, .dcell, .more, [data-hubevent]");
+    if (ev.target.id === "overlay") {
+      closeModal();
+      return;
+    }
+    var t = ev.target.closest("button, .gi, .task, .saver, .dcell, .more, [data-hubevent]");
     if (!t) return;
+    if (t.tagName === "BUTTON") ev.preventDefault();
     if (t.classList.contains("saver") || t.id === "saver") {
       showSaver(false);
       bumpIdle();
-      return;
-    }
-    if (t.id === "overlay") {
-      closeModal();
       return;
     }
     if (t.dataset.go) {
@@ -2882,6 +2926,9 @@
   ["click", "touchstart", "keydown"].forEach(function (evt) {
     document.addEventListener(evt, bumpIdle, { passive: true });
   });
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && modalOpen()) closeModal();
+  });
 
   function applyHash() {
     var h = (location.hash || "").replace("#", "");
@@ -2912,12 +2959,14 @@
       bumpIdle();
       setInterval(function () {
         loadCalendar(true).then(function () {
+          if (modalOpen()) return;
           if (state.screen === "today" || state.screen === "calendar") renderScreen(state.screen);
         });
       }, CAL_REFRESH_MS);
       document.addEventListener("visibilitychange", function () {
         if (!document.hidden) {
           loadCalendar(true).then(function () {
+            if (modalOpen()) return;
             if (state.screen === "today" || state.screen === "calendar") renderScreen(state.screen);
           });
         }
