@@ -1,12 +1,12 @@
 // Family Hub v2 · Phase 2
-// Fetches Google secret iCal feeds on the server, expands repeats, returns JSON.
+// Fetches Google secret iCal feeds, expands only the visible window, returns JSON.
 // Secret URLs never leave this function.
+// Written to stay under the Supabase free-plan CPU limit on large calendars.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.121.0";
 
-const TZ = "America/New_York";
-const CACHE_MS = 8 * 60 * 1000;
-const cache = new Map<string, { at: number; body: unknown }>();
+const CACHE_MS = 10 * 60 * 1000;
+const MAX_EVENTS_PER_FEED = 1500;
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -36,216 +36,325 @@ function unfold(ics: string) {
   return ics.replace(/\r\n/g, "\n").replace(/\n[ \t]/g, "");
 }
 
-function parseLine(line: string) {
-  const idx = line.indexOf(":");
-  if (idx < 0) return null;
-  const left = line.slice(0, idx);
-  const value = line.slice(idx + 1);
-  const parts = left.split(";");
-  const name = parts[0].toUpperCase();
-  const params: Record<string, string> = {};
-  for (const p of parts.slice(1)) {
-    const eq = p.indexOf("=");
-    if (eq > 0) params[p.slice(0, eq).toUpperCase()] = p.slice(eq + 1);
-  }
-  return { name, params, value };
+function nthSunday(year: number, month: number, n: number) {
+  const first = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
+  return 1 + ((7 - first) % 7) + (n - 1) * 7;
 }
 
-function nyWallToUtc(dateIso: string, hm: string) {
-  const want = dateIso + "T" + hm;
-  let t = Date.parse(dateIso + "T" + hm + ":00Z");
-  for (let i = 0; i < 4; i++) {
-    const parts = new Intl.DateTimeFormat("en-CA", {
-      timeZone: TZ,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    }).formatToParts(new Date(t));
-    const map: Record<string, string> = {};
-    for (const x of parts) map[x.type] = x.value;
-    const hour = map.hour === "24" ? "00" : map.hour;
-    const got = `${map.year}-${map.month}-${map.day}T${hour}:${map.minute}`;
-    const deltaMin = (Date.parse(want + ":00Z") - Date.parse(got + ":00Z")) / 60000;
-    if (!deltaMin) break;
-    t += deltaMin * 60000;
-  }
-  return new Date(t);
+// America/New_York offset without Intl. DST: 2nd Sunday March to 1st Sunday November.
+function nyOffsetMs(year: number, month: number, day: number, hour: number) {
+  const start = nthSunday(year, 3, 2);
+  const end = nthSunday(year, 11, 1);
+  let dst = false;
+  if (month > 3 && month < 11) dst = true;
+  else if (month === 3 && (day > start || (day === start && hour >= 2))) dst = true;
+  else if (month === 11 && (day < end || (day === end && hour < 2))) dst = true;
+  return (dst ? -4 : -5) * 3600000;
 }
 
-function parseIcsDate(value: string, params: Record<string, string>) {
-  const allDay = params.VALUE === "DATE" || /^\d{8}$/.test(value);
-  if (allDay) {
-    const y = value.slice(0, 4);
-    const m = value.slice(4, 6);
-    const d = value.slice(6, 8);
-    return { allDay: true, date: `${y}-${m}-${d}`, instant: nyWallToUtc(`${y}-${m}-${d}`, "00:00") };
-  }
-  const y = value.slice(0, 4);
-  const m = value.slice(4, 6);
-  const d = value.slice(6, 8);
-  const hh = value.slice(9, 11) || "00";
-  const mm = value.slice(11, 13) || "00";
-  const date = `${y}-${m}-${d}`;
-  if (value.endsWith("Z")) {
-    return { allDay: false, date, instant: new Date(Date.UTC(+y, +m - 1, +d, +hh, +mm, +(value.slice(13, 15) || "0"))) };
-  }
-  // TZID or floating times are treated as America/New_York for this family hub.
-  return { allDay: false, date, instant: nyWallToUtc(date, `${hh}:${mm}`) };
+function pad(n: number) {
+  return n < 10 ? "0" + n : String(n);
 }
 
-function ymdInNy(d: Date) {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+function ymdUtc(ms: number) {
+  const d = new Date(ms);
+  return d.getUTCFullYear() + "-" + pad(d.getUTCMonth() + 1) + "-" + pad(d.getUTCDate());
 }
 
 function addDays(iso: string, n: number) {
-  const dt = new Date(iso + "T12:00:00Z");
-  dt.setUTCDate(dt.getUTCDate() + n);
-  return dt.toISOString().slice(0, 10);
+  const [y, m, d] = iso.split("-").map(Number);
+  return ymdUtc(Date.UTC(y, m - 1, d + n));
 }
 
-function weekdayNy(iso: string) {
-  return new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: TZ }).format(new Date(iso + "T12:00:00Z"));
+function daysBetween(a: string, b: string) {
+  const [ay, am, ad] = a.split("-").map(Number);
+  const [by, bm, bd] = b.split("-").map(Number);
+  return Math.round((Date.UTC(by, bm - 1, bd) - Date.UTC(ay, am - 1, ad)) / 86400000);
 }
 
-const BYDAY: Record<string, string> = { SU: "Sun", MO: "Mon", TU: "Tue", WE: "Wed", TH: "Thu", FR: "Fri", SA: "Sat" };
+function weekday(iso: string) {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // 0 Sun
+}
 
-type ParsedEvent = {
-  uid: string;
-  summary: string;
-  start: ReturnType<typeof parseIcsDate>;
-  end: ReturnType<typeof parseIcsDate> | null;
-  rrule: string | null;
-  exdates: string[];
-  recurrenceId: string | null;
-};
+function nyWallToUtcMs(dateIso: string, hour: number, minute: number) {
+  const [y, m, d] = dateIso.split("-").map(Number);
+  return Date.UTC(y, m - 1, d, hour, minute) - nyOffsetMs(y, m, d, hour);
+}
 
-function parseEvents(ics: string): ParsedEvent[] {
-  const lines = unfold(ics).split("\n");
-  const events: ParsedEvent[] = [];
-  let cur: Record<string, { params: Record<string, string>; value: string }[]> | null = null;
-  for (const raw of lines) {
-    const line = raw.trim();
-    if (line === "BEGIN:VEVENT") {
-      cur = {};
-      continue;
-    }
-    if (line === "END:VEVENT" && cur) {
-      const startLine = cur.DTSTART?.[0];
-      if (startLine) {
-        const start = parseIcsDate(startLine.value, startLine.params);
-        const endLine = cur.DTEND?.[0];
-        const end = endLine ? parseIcsDate(endLine.value, endLine.params) : null;
-        const exdates: string[] = [];
-        for (const ex of cur.EXDATE || []) {
-          for (const piece of ex.value.split(",")) {
-            const parsed = parseIcsDate(piece, ex.params);
-            exdates.push(parsed.allDay ? parsed.date : parsed.instant.toISOString());
-          }
-        }
-        events.push({
-          uid: cur.UID?.[0]?.value || crypto.randomUUID(),
-          summary: (cur.SUMMARY?.[0]?.value || "Event").replace(/\\,/g, ",").replace(/\\n/g, " "),
-          start,
-          end,
-          rrule: cur.RRULE?.[0]?.value || null,
-          exdates,
-          recurrenceId: cur["RECURRENCE-ID"]?.[0]
-            ? parseIcsDate(cur["RECURRENCE-ID"][0].value, cur["RECURRENCE-ID"][0].params).instant.toISOString()
-            : null,
-        });
-      }
-      cur = null;
-      continue;
-    }
-    if (!cur) continue;
-    const parsed = parseLine(line);
-    if (!parsed) continue;
-    cur[parsed.name] = cur[parsed.name] || [];
-    cur[parsed.name].push({ params: parsed.params, value: parsed.value });
+function nyDateFromUtcMs(ms: number) {
+  // Convert UTC instant to NY calendar date with the offset at that instant.
+  let guess = new Date(ms - 5 * 3600000);
+  const y = guess.getUTCFullYear();
+  const m = guess.getUTCMonth() + 1;
+  const d = guess.getUTCDate();
+  const off = nyOffsetMs(y, m, d, guess.getUTCHours());
+  guess = new Date(ms + off);
+  return guess.getUTCFullYear() + "-" + pad(guess.getUTCMonth() + 1) + "-" + pad(guess.getUTCDate());
+}
+
+type Stamp = { allDay: boolean; date: string; hour: number; minute: number; utcMs: number };
+
+function parseStamp(value: string, params: string): Stamp {
+  const allDay = params.includes("VALUE=DATE") || /^\d{8}$/.test(value);
+  const y = +value.slice(0, 4);
+  const m = +value.slice(4, 6);
+  const d = +value.slice(6, 8);
+  const date = value.slice(0, 4) + "-" + value.slice(4, 6) + "-" + value.slice(6, 8);
+  if (allDay) {
+    return { allDay: true, date, hour: 0, minute: 0, utcMs: nyWallToUtcMs(date, 0, 0) };
   }
-  return events;
+  const hour = +value.slice(9, 11) || 0;
+  const minute = +value.slice(11, 13) || 0;
+  if (value.endsWith("Z")) {
+    const utcMs = Date.UTC(y, m - 1, d, hour, minute, +value.slice(13, 15) || 0);
+    return { allDay: false, date: nyDateFromUtcMs(utcMs), hour, minute, utcMs };
+  }
+  return { allDay: false, date, hour, minute, utcMs: nyWallToUtcMs(date, hour, minute) };
 }
 
-function parseRrule(rule: string) {
-  const out: Record<string, string> = {};
-  for (const part of rule.split(";")) {
-    const [k, v] = part.split("=");
-    if (k && v) out[k.toUpperCase()] = v;
+function lineValue(block: string, key: string) {
+  const token = "\n" + key;
+  let i = block.indexOf(token);
+  if (i < 0 && block.startsWith(key)) i = -1;
+  else if (i >= 0) i += 1;
+  if (i < 0) return null;
+  const end = block.indexOf("\n", i);
+  const line = block.slice(i, end < 0 ? block.length : end);
+  const colon = line.indexOf(":");
+  if (colon < 0) return null;
+  return { params: line.slice(0, colon).toUpperCase(), value: line.slice(colon + 1).trim() };
+}
+
+function allLineValues(block: string, key: string) {
+  const out: { params: string; value: string }[] = [];
+  let from = 0;
+  while (from < block.length) {
+    const i = block.indexOf(key, from);
+    if (i < 0) break;
+    if (i > 0 && block[i - 1] !== "\n") {
+      from = i + key.length;
+      continue;
+    }
+    const end = block.indexOf("\n", i);
+    const line = block.slice(i, end < 0 ? block.length : end);
+    const colon = line.indexOf(":");
+    if (colon > 0) out.push({ params: line.slice(0, colon).toUpperCase(), value: line.slice(colon + 1).trim() });
+    from = i + key.length;
   }
   return out;
 }
 
-function expandEvent(ev: ParsedEvent, windowStart: Date, windowEnd: Date) {
-  const durationMs = ev.end
-    ? Math.max(0, ev.end.instant.getTime() - ev.start.instant.getTime())
-    : ev.start.allDay
-    ? 24 * 3600 * 1000
-    : 60 * 60 * 1000;
-  const occurrences: { start: Date; end: Date; allDay: boolean; date: string }[] = [];
+const BYDAY: Record<string, number> = { SU: 0, MO: 1, TU: 2, WE: 3, TH: 4, FR: 5, SA: 6 };
 
-  const pushIfVisible = (start: Date, date: string) => {
-    const end = new Date(start.getTime() + durationMs);
-    if (end < windowStart || start > windowEnd) return;
-    const key = ev.start.allDay ? date : start.toISOString();
-    if (ev.exdates.includes(key) || ev.exdates.includes(date)) return;
-    occurrences.push({ start, end, allDay: ev.start.allDay, date });
-  };
+function parseRrule(rule: string) {
+  const out: Record<string, string> = {};
+  for (const part of rule.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq > 0) out[part.slice(0, eq).toUpperCase()] = part.slice(eq + 1);
+  }
+  return out;
+}
 
-  if (!ev.rrule) {
-    pushIfVisible(ev.start.instant, ev.start.date);
-    return occurrences;
+type OutEvent = {
+  id: string;
+  feed_id: string;
+  title: string;
+  person_key: string;
+  all_day: boolean;
+  start: string;
+  end: string;
+  date: string;
+};
+
+function pushOcc(
+  out: OutEvent[],
+  feed: { id: string; person_key: string },
+  uid: string,
+  title: string,
+  startMs: number,
+  endMs: number,
+  allDay: boolean,
+  date: string,
+  windowStart: number,
+  windowEnd: number,
+) {
+  if (endMs < windowStart || startMs > windowEnd) return;
+  if (out.length >= MAX_EVENTS_PER_FEED) return;
+  out.push({
+    id: feed.id + ":" + uid + ":" + startMs,
+    feed_id: feed.id,
+    title,
+    person_key: feed.person_key,
+    all_day: allDay,
+    start: new Date(startMs).toISOString(),
+    end: new Date(endMs).toISOString(),
+    date,
+  });
+}
+
+function expandBlock(
+  block: string,
+  feed: { id: string; person_key: string },
+  windowStart: number,
+  windowEnd: number,
+  windowStartDate: string,
+  windowEndDate: string,
+  overrides: Set<string>,
+  out: OutEvent[],
+) {
+  const startLine = lineValue(block, "DTSTART");
+  if (!startLine) return;
+  const start = parseStamp(startLine.value, startLine.params);
+  const endLine = lineValue(block, "DTEND");
+  const end = endLine ? parseStamp(endLine.value, endLine.params) : null;
+  const duration = end ? Math.max(0, end.utcMs - start.utcMs) : start.allDay ? 86400000 : 3600000;
+  const rruleLine = lineValue(block, "RRULE");
+  const uid = lineValue(block, "UID")?.value || "event";
+  const title = (lineValue(block, "SUMMARY")?.value || "Event").replace(/\\,/g, ",").replace(/\\n/g, " ");
+  const recLine = lineValue(block, "RECURRENCE-ID");
+  const recurrenceId = recLine ? parseStamp(recLine.value, recLine.params).utcMs : null;
+
+  const ex = new Set<string>();
+  for (const exLine of allLineValues(block, "EXDATE")) {
+    for (const piece of exLine.value.split(",")) {
+      const st = parseStamp(piece, exLine.params);
+      ex.add(st.allDay ? st.date : String(st.utcMs));
+    }
   }
 
-  const rule = parseRrule(ev.rrule);
+  const emit = (date: string, hour: number, minute: number) => {
+    const startMs = start.allDay ? nyWallToUtcMs(date, 0, 0) : nyWallToUtcMs(date, hour, minute);
+    if (ex.has(date) || ex.has(String(startMs))) return;
+    if (!recurrenceId && overrides.has(uid + "|" + startMs)) return;
+    pushOcc(out, feed, uid, title, startMs, startMs + duration, start.allDay, date, windowStart, windowEnd);
+  };
+
+  if (!rruleLine) {
+    if (start.utcMs + duration < windowStart || start.utcMs > windowEnd) return;
+    emit(start.date, start.hour, start.minute);
+    return;
+  }
+
+  const rule = parseRrule(rruleLine.value);
   const freq = (rule.FREQ || "DAILY").toUpperCase();
   const interval = Math.max(1, parseInt(rule.INTERVAL || "1", 10) || 1);
   const count = rule.COUNT ? parseInt(rule.COUNT, 10) : 0;
-  const until = rule.UNTIL ? parseIcsDate(rule.UNTIL, {}).instant : null;
+  const untilMs = rule.UNTIL ? parseStamp(rule.UNTIL, "").utcMs : 0;
+  if (untilMs && untilMs < windowStart) return;
+
   const byday = (rule.BYDAY || "")
     .split(",")
-    .map((d) => BYDAY[d.replace(/[^A-Z]/g, "")] )
-    .filter(Boolean);
+    .map((d) => BYDAY[d.replace(/[^A-Z]/g, "")])
+    .filter((n) => n !== undefined);
 
-  let made = 0;
-  let cursorDate = ev.start.date;
-  const startHm = ev.start.allDay
-    ? "00:00"
-    : new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hour12: false }).format(ev.start.instant);
+  // Walk only the visible window, not from DTSTART.
+  let seen = 0;
+  const hardEnd = untilMs ? Math.min(windowEnd, untilMs) : windowEnd;
+  let cursor = start.date;
+  if (cursor < windowStartDate) {
+    if (freq === "DAILY") {
+      const delta = daysBetween(start.date, windowStartDate);
+      const skip = Math.floor(delta / interval) * interval;
+      cursor = addDays(start.date, Math.max(0, skip));
+      if (count) seen = Math.floor(skip / interval);
+    } else if (freq === "WEEKLY") {
+      cursor = windowStartDate;
+      // COUNT before the window is computed below only when needed.
+    } else {
+      cursor = windowStartDate.slice(0, 8) + (freq === "YEARLY" ? start.date.slice(5) : start.date.slice(8));
+      if (cursor < windowStartDate) {
+        if (freq === "MONTHLY") {
+          const [y, m] = windowStartDate.split("-").map(Number);
+          cursor = y + "-" + pad(m) + "-" + start.date.slice(8);
+        } else {
+          cursor = windowStartDate.slice(0, 4) + start.date.slice(4);
+        }
+      }
+    }
+  }
 
-  for (let i = 0; i < 800; i++) {
-    if (until && nyWallToUtc(cursorDate, "00:00") > until) break;
-    const instant = ev.start.allDay ? nyWallToUtc(cursorDate, "00:00") : nyWallToUtc(cursorDate, startHm);
-    if (instant > windowEnd && made > 0) break;
+  if (count && freq === "WEEKLY") {
+    // Count weekly hits from DTSTART up to the window, cheaply by week.
+    let d = start.date;
+    while (d < windowStartDate && seen < count) {
+      const wd = weekday(d);
+      const weeks = Math.floor(daysBetween(start.date, d) / 7);
+      const match = byday.length ? byday.includes(wd) : wd === weekday(start.date);
+      if (match && weeks % interval === 0) seen++;
+      d = addDays(d, 1);
+      if (daysBetween(start.date, d) > 4000) break;
+    }
+    if (seen >= count) return;
+  }
+
+  for (let i = 0; i < 80; i++) {
+    if (cursor > windowEndDate) break;
+    if (count && seen >= count) break;
+    const startMs = start.allDay ? nyWallToUtcMs(cursor, 0, 0) : nyWallToUtcMs(cursor, start.hour, start.minute);
+    if (startMs > hardEnd) break;
 
     let include = false;
-    if (freq === "DAILY") include = true;
-    else if (freq === "WEEKLY") {
-      const wd = weekdayNy(cursorDate);
-      include = byday.length ? byday.includes(wd) : wd === weekdayNy(ev.start.date);
-    } else if (freq === "MONTHLY") include = cursorDate.slice(8) === ev.start.date.slice(8);
-    else if (freq === "YEARLY") include = cursorDate.slice(5) === ev.start.date.slice(5);
-
-    if (include) {
-      const before = occurrences.length;
-      pushIfVisible(instant, cursorDate);
-      if (occurrences.length > before) made++;
-      if (count && made >= count) break;
+    if (cursor >= start.date) {
+      if (freq === "DAILY") include = daysBetween(start.date, cursor) % interval === 0;
+      else if (freq === "WEEKLY") {
+        const weeks = Math.floor(daysBetween(start.date, cursor) / 7);
+        const wd = weekday(cursor);
+        include = weeks % interval === 0 && (byday.length ? byday.includes(wd) : wd === weekday(start.date));
+      } else if (freq === "MONTHLY") include = cursor.slice(8) === start.date.slice(8);
+      else if (freq === "YEARLY") include = cursor.slice(5) === start.date.slice(5);
     }
 
-    if (freq === "DAILY") cursorDate = addDays(cursorDate, interval);
-    else if (freq === "WEEKLY") cursorDate = addDays(cursorDate, byday.length ? 1 : 7 * interval);
+    if (include) {
+      const before = out.length;
+      emit(cursor, start.hour, start.minute);
+      if (out.length > before || ex.has(cursor)) seen++;
+      else seen++;
+    }
+
+    if (freq === "DAILY") cursor = addDays(cursor, interval);
+    else if (freq === "WEEKLY") cursor = addDays(cursor, 1);
     else if (freq === "MONTHLY") {
-      const [y, m] = cursorDate.split("-").map(Number);
+      const [y, m] = cursor.split("-").map(Number);
       const nm = m + interval;
-      const ny = y + Math.floor((nm - 1) / 12);
-      const nmo = ((nm - 1) % 12) + 1;
-      cursorDate = `${ny}-${String(nmo).padStart(2, "0")}-${ev.start.date.slice(8)}`;
-    } else cursorDate = `${Number(cursorDate.slice(0, 4)) + interval}${cursorDate.slice(4)}`;
+      cursor = (y + Math.floor((nm - 1) / 12)) + "-" + pad(((nm - 1) % 12) + 1) + "-" + start.date.slice(8);
+    } else cursor = String(+cursor.slice(0, 4) + interval) + cursor.slice(4);
   }
-  return occurrences;
+}
+
+export function parseFeed(
+  ics: string,
+  feed: { id: string; person_key: string },
+  windowStart: number,
+  windowEnd: number,
+) {
+  const text = unfold(ics);
+  const windowStartDate = nyDateFromUtcMs(windowStart);
+  const windowEndDate = nyDateFromUtcMs(windowEnd);
+  const blocks: string[] = [];
+  let from = 0;
+  while (from < text.length) {
+    const a = text.indexOf("BEGIN:VEVENT", from);
+    if (a < 0) break;
+    const b = text.indexOf("END:VEVENT", a);
+    if (b < 0) break;
+    blocks.push(text.slice(a, b));
+    from = b + 10;
+  }
+
+  const overrides = new Set<string>();
+  for (const block of blocks) {
+    const rec = lineValue(block, "RECURRENCE-ID");
+    const uid = lineValue(block, "UID")?.value;
+    if (rec && uid) overrides.add(uid + "|" + parseStamp(rec.value, rec.params).utcMs);
+  }
+
+  const out: OutEvent[] = [];
+  for (const block of blocks) {
+    expandBlock(block, feed, windowStart, windowEnd, windowStartDate, windowEndDate, overrides, out);
+    if (out.length >= MAX_EVENTS_PER_FEED) break;
+  }
+  return out;
 }
 
 Deno.serve(async (req) => {
@@ -270,10 +379,6 @@ Deno.serve(async (req) => {
       .maybeSingle();
     if (memErr || !member) return json({ error: "This login is not in the family" }, 403);
 
-    const cacheKey = member.household_id;
-    const hit = cache.get(cacheKey);
-    if (hit && Date.now() - hit.at < CACHE_MS) return json(hit.body);
-
     const { data: feeds, error: feedErr } = await admin
       .from("calendar_feeds")
       .select("id,label,person_key,ics_url,active,sort_order")
@@ -282,54 +387,62 @@ Deno.serve(async (req) => {
       .order("sort_order");
     if (feedErr) return json({ error: "Could not read calendar settings" }, 500);
 
-    const now = new Date();
-    const windowStart = new Date(now.getTime() - 7 * 86400000);
-    const windowEnd = new Date(now.getTime() + 42 * 86400000);
-    const events: unknown[] = [];
+    const now = Date.now();
+    const windowStart = now - 7 * 86400000;
+    const windowEnd = now + 42 * 86400000;
+    const events: OutEvent[] = [];
     const feedStatus: unknown[] = [];
 
-    for (const feed of feeds || []) {
-      if (!allowedIcsUrl(feed.ics_url)) {
-        feedStatus.push({ id: feed.id, label: feed.label, person_key: feed.person_key, ok: false, error: "That calendar address is not a Google iCal link" });
-        continue;
-      }
-      try {
-        const res = await fetch(feed.ics_url, { headers: { "User-Agent": "FamilyHub/2" } });
-        if (!res.ok) throw new Error("Google did not return the calendar");
-        const ics = await res.text();
-        const parsed = parseEvents(ics);
-        const overrides = new Set(parsed.filter((e) => e.recurrenceId).map((e) => e.uid + "|" + e.recurrenceId));
-        for (const ev of parsed) {
-          const occs = expandEvent(ev, windowStart, windowEnd);
-          for (const occ of occs) {
-            if (!ev.recurrenceId && overrides.has(ev.uid + "|" + occ.start.toISOString())) continue;
-            events.push({
-              id: feed.id + ":" + ev.uid + ":" + occ.start.toISOString(),
-              feed_id: feed.id,
-              title: ev.summary,
-              person_key: feed.person_key,
-              all_day: occ.allDay,
-              start: occ.start.toISOString(),
-              end: occ.end.toISOString(),
-              date: occ.allDay ? occ.date : ymdInNy(occ.start),
-            });
-          }
-        }
-        feedStatus.push({ id: feed.id, label: feed.label, person_key: feed.person_key, ok: true });
-      } catch (err) {
+    const cacheRes = await admin
+      .from("calendar_feed_cache")
+      .select("feed_id,fetched_at,ok,error,events")
+      .eq("household_id", member.household_id);
+    const cached = cacheRes.error ? [] : cacheRes.data || [];
+
+    const cacheById = new Map(cached.map((row) => [row.feed_id, row]));
+
+    await Promise.all((feeds || []).map(async (feed) => {
+      const hit = cacheById.get(feed.id);
+      if (hit && now - new Date(hit.fetched_at).getTime() < CACHE_MS) {
+        if (hit.ok) events.push(...((hit.events || []) as OutEvent[]));
         feedStatus.push({
           id: feed.id,
           label: feed.label,
           person_key: feed.person_key,
-          ok: false,
-          error: err instanceof Error ? err.message : "Could not read this calendar",
+          ok: hit.ok,
+          error: hit.error || undefined,
         });
+        return;
       }
-    }
 
-    const body = { events, feeds: feedStatus, fetched_at: new Date().toISOString() };
-    cache.set(cacheKey, { at: Date.now(), body });
-    return json(body);
+      let ok = false;
+      let error = "";
+      let parsed: OutEvent[] = [];
+      try {
+        if (!allowedIcsUrl(feed.ics_url)) throw new Error("That calendar address is not a Google iCal link");
+        const res = await fetch(feed.ics_url, { headers: { "User-Agent": "FamilyHub/2" } });
+        if (!res.ok) throw new Error("Google did not return the calendar");
+        const ics = await res.text();
+        parsed = parseFeed(ics, feed, windowStart, windowEnd);
+        ok = true;
+        events.push(...parsed);
+      } catch (err) {
+        error = err instanceof Error ? err.message : "Could not read this calendar";
+        if (hit?.ok && Array.isArray(hit.events)) events.push(...(hit.events as OutEvent[]));
+      }
+
+      feedStatus.push({ id: feed.id, label: feed.label, person_key: feed.person_key, ok, error: error || undefined });
+      await admin.from("calendar_feed_cache").upsert({
+        feed_id: feed.id,
+        household_id: member.household_id,
+        fetched_at: new Date().toISOString(),
+        ok,
+        error: error || null,
+        events: ok ? parsed : hit?.events || [],
+      }).then(() => {}, () => {});
+    }));
+
+    return json({ events, feeds: feedStatus, fetched_at: new Date().toISOString() });
   } catch (err) {
     return json({ error: err instanceof Error ? err.message : "Calendar sync failed" }, 500);
   }

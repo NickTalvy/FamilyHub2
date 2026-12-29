@@ -880,7 +880,9 @@
         state.calendarLoadedAt = Date.now();
       })
       .catch(function () {
-        state.calendarError = "Could not refresh Google Calendar right now. The rest of Family Hub still works.";
+        state.calendarError = state.calendarEvents.length
+          ? "Could not refresh Google Calendar right now. Showing the last events that loaded."
+          : "Could not refresh Google Calendar right now. The rest of Family Hub still works.";
       });
   }
 

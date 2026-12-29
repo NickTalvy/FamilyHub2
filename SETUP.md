@@ -204,8 +204,8 @@ The secret iCal addresses stay in Supabase. Kids never see them. A small Edge Fu
 
 1. Open the Family Hub project in Supabase.
 2. Open **SQL Editor** → **New query**.
-3. Open `supabase/migrations/005_calendar_feeds.sql` from this pull request.
-4. Copy everything, paste, **Run**.
+3. If you have not already, run `supabase/migrations/005_calendar_feeds.sql`.
+4. Then run `supabase/migrations/006_calendar_cache.sql`. This stores parsed calendar results for a few minutes so the free plan does not re-read years of history on every refresh.
 
 ### P2b. Deploy the calendar function (no CLI)
 
@@ -213,7 +213,7 @@ The secret iCal addresses stay in Supabase. Kids never see them. A small Edge Fu
 2. Click **Deploy a new function** and choose the editor / “via editor” option.
 3. Name the function exactly: `family-calendar`
 4. Delete the sample code.
-5. Open `supabase/functions/family-calendar/index.ts` from this pull request, copy **all** of it, and paste it into the editor.
+5. Open `supabase/functions/family-calendar/index.ts`, copy **all** of it, and paste it into the editor. If the function already exists, open it, replace the old code, and deploy again.
 6. Deploy.
 7. Leave JWT verification **on**. The hub only calls this function after a family member is signed in.
 
@@ -256,16 +256,15 @@ The hub refreshes calendars about every 12 minutes, and again when you come back
 | Star balance Save fails | Run `004_star_adjust.sql` once in the SQL editor. |
 | Approvals fail on the iPad | Set the parent PIN in Settings. |
 | Calendar is empty after Phase 2 | Run `005_calendar_feeds.sql`, deploy `family-calendar`, then paste the secret iCal addresses in Settings. |
-| Calendar says it could not refresh | Check the function name is `family-calendar`, and that the pasted link is the secret iCal address. |
+| Calendar says it could not refresh | Redeploy the latest `family-calendar` code, run `006_calendar_cache.sql`, and check the pasted link is the secret iCal address. |
 | Phone change does not appear on the iPad | Confirm both devices are signed in, and that `002_rls.sql` ran (that turns on live updates). |
 
 ---
 
 ## What Nick still needs to do
 
-1. Review this Phase 2 pull request. Do not merge until you are happy.
-2. Run `005_calendar_feeds.sql` in the SQL editor.
-3. Deploy the `family-calendar` Edge Function from the dashboard editor.
-4. Copy the three Google secret iCal addresses on a computer.
-5. After merge, sign in as a parent, paste those addresses in Settings, and confirm the Calendar tab.
-6. Refresh the iPad and phones so they pick up the new calendar screen.
+1. Review this calendar CPU-limit pull request. Do not merge until you are happy.
+2. Run `006_calendar_cache.sql` in the SQL editor.
+3. Open the existing `family-calendar` Edge Function, replace its code with the new `index.ts`, and deploy.
+4. Refresh Family Hub and open the Calendar tab. The saved Google feeds should load.
+5. Refresh the iPad and phones.
