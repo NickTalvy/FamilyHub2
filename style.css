@@ -202,6 +202,15 @@ body.night .countdown{background:linear-gradient(120deg,#3A3022,#3C2E24);}
 .countdown b{font-size:19px;font-weight:900;display:block;}
 .countdown span{font-size:15px;font-weight:700;color:var(--ink2);}
 .countdown .emo{font-size:34px;margin-left:auto;}
+.rightcol .countdown + .countdown{margin-top:0;}
+.cdrow{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line);}
+.cdrow:first-child{border-top:0;}
+.cdrow .cdemo{font-size:28px;width:40px;text-align:center;}
+.cdrow div{flex:1;min-width:0;}
+.cdrow b{display:block;font-size:16px;font-weight:800;}
+.cdrow span{font-size:13px;font-weight:700;color:var(--muted);}
+.emojipick{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 10px;}
+.emojipick button{width:44px;height:44px;border-radius:12px;background:var(--inset);font-size:22px;}
 
 /* tomorrow preview */
 .tmrw{margin-top:12px;border-top:1px dashed var(--line);padding-top:12px;}

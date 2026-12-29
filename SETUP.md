@@ -332,6 +332,22 @@ If a leftover duplicate is still on the calendar, a parent can open **Calendar**
 
 ---
 
+## Countdowns and live hub events
+
+If you have not already, run `008_realtime_hub_events.sql` and redeploy `family-events-sync` as described above.
+
+Then add multiple countdowns:
+
+1. Open **SQL Editor**.
+2. Run `supabase/migrations/009_countdowns.sql`.
+3. Refresh Family Hub.
+4. Open **Settings → Countdowns**. A parent can add, edit, or delete a countdown, pick an emoji, or paste one.
+5. Today shows the next few upcoming countdowns, soonest first. Past ones hide themselves.
+
+The SQL copies the countdown already saved on the household. If a household has none, it adds **New Year's 2027** on January 1, 2027 at midnight Eastern, with 🎆.
+
+---
+
 ## If something looks wrong
 
 | What you see | What to try |
@@ -345,6 +361,7 @@ If a leftover duplicate is still on the calendar, a parent can open **Calendar**
 | Calendar says it could not refresh | Redeploy the latest `family-calendar` code, run `006_calendar_cache.sql`, and check the pasted link is the secret iCal address. |
 | Phone change does not appear on the iPad | Confirm both devices are signed in, and that `002_rls.sql` ran (that turns on live updates). |
 | A new hub event does not appear until refresh | Run `008_realtime_hub_events.sql` and redeploy `family-events-sync`. |
+| Today still shows only one countdown | Run `009_countdowns.sql`, then refresh. |
 
 ---
 
